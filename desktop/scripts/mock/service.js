@@ -6,6 +6,13 @@ const reads = { ...panel.reads, ...setup.reads };
 const changes = { ...panel.changes, ...setup.changes };
 
 const CODE = "0".repeat(32);
+// Long enough that waitForReturn sees the service leave, short enough that it sees it come back.
+const AWAY_MS = 2500;
+let awayUntil = 0;
+
+const goAway = () => {
+  awayUntil = Date.now() + AWAY_MS;
+};
 
 const readBody = async (request) => {
   const parts = await Array.fromAsync(request);
@@ -14,8 +21,15 @@ const readBody = async (request) => {
 };
 
 const answerFor = async (request, { pathname, searchParams }, isFirstStart) => {
+  if (Date.now() < awayUntil) {
+    return { status: 503, body: { error: "starting" } };
+  }
   if (pathname === "/panel/session") {
-    const body = { code: CODE, setup: isFirstStart && setup.isSettingUp(), version: "0.5.0" };
+    const body = {
+      code: CODE,
+      setup: isFirstStart && setup.isSettingUp(),
+      version: panel.version(),
+    };
     return { status: 200, body };
   }
   if (searchParams.get("code") !== CODE) {
@@ -23,7 +37,11 @@ const answerFor = async (request, { pathname, searchParams }, isFirstStart) => {
   }
   if (request.method === "POST") {
     const change = changes[pathname] ?? (() => ({ ok: true }));
-    return { status: 200, body: change(await readBody(request)) };
+    const body = change(await readBody(request));
+    if (pathname === "/panel/restart" || pathname === "/panel/update") {
+      goAway();
+    }
+    return { status: 200, body };
   }
   const read = reads[pathname];
   return read ? { status: 200, body: read() } : { status: 404, body: { error: "not found" } };

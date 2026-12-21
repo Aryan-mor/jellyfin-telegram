@@ -226,6 +226,7 @@
   "Look up": "Bul",
   "Look up a requested title on Telegram and copy a file that is found.": "İstenilen başlığı Telegram'da arayın ve bulunan dosyayı kopyalayın.",
   "Main channel": "Ana kanal",
+  "Make admin": "Yönetici yap",
   "Make private": "Özel yap",
   "Make public": "Herkese açık hale getir",
   "Make the bot an admin of the library channel.": "Botu kütüphane kanalının yöneticisi yapın.",
@@ -585,6 +586,7 @@
   "{{n}} events": "{{n}} olay",
   "{{n}} h ago": "{{n}} sa önce",
   "{{n}} min ago": "{{n}} dk önce",
+  "{{name}} is an admin.": "{{name}} yönetici.",
   "{{size}} can be deleted from here": "{{size}} buradan silinebilir",
   "{{size}} to free once uploaded": "{{size}} yüklendikten sonra ücretsiz"
 }

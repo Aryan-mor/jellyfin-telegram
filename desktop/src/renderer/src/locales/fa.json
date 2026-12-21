@@ -226,6 +226,7 @@
   "Look up": "پیدا کردن",
   "Look up a requested title on Telegram and copy a file that is found.": "عنوان درخواستی را در Telegram جستجو کنید و فایلی را که پیدا شده است کپی کنید.",
   "Main channel": "کانال اصلی",
+  "Make admin": "مدیر کردن",
   "Make private": "خصوصی کنید",
   "Make public": "عمومی کردن",
   "Make the bot an admin of the library channel.": "ربات را ادمین کانال کتابخانه کنید.",
@@ -585,6 +586,7 @@
   "{{n}} events": "{{n}} رویداد",
   "{{n}} h ago": "{{n}} ساعت پیش",
   "{{n}} min ago": "{{n}} دقیقه پیش",
+  "{{name}} is an admin.": "{{name}} مدیر است.",
   "{{size}} can be deleted from here": "{{size}} از اینجا قابل حذف است",
   "{{size}} to free once uploaded": "{{size}} پس از آپلود رایگان"
 }

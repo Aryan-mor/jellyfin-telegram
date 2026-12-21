@@ -2,6 +2,74 @@
 
 const now = () => Math.floor(Date.now() / 1000);
 
+const LATEST = "0.5.0";
+let currentVersion = "0.4.0";
+
+/** Version the mock service reports. An update moves it to the newest one. */
+export const version = () => currentVersion;
+
+/** Puts the newest mock version in place, the way a real update does. */
+export const installUpdate = () => {
+  currentVersion = LATEST;
+};
+
+const job = {
+  running: false,
+  progress: [],
+  error: "",
+  owned: [],
+  result: null,
+};
+
+let nextBot = 4;
+let nextMirror = 3;
+let nextSource = 4;
+let nextAccount = 503;
+let botsFixed = false;
+
+/** Latest create-bot or create-mirror job, in the shape `/panel/jobs` answers. */
+export const jobView = () => ({
+  running: job.running,
+  progress: job.progress,
+  error: job.error,
+  owned: job.owned,
+  ...(job.result ? { result: job.result } : {}),
+});
+
+const startJob = (lines, done) => {
+  job.running = true;
+  job.progress = [{ text: "Starting", state: "wait" }];
+  job.error = "";
+  job.owned = [];
+  job.result = null;
+  lines.forEach((text, index) => {
+    setTimeout(
+      () => {
+        job.progress = [
+          ...job.progress.map((line) => (line.state === "wait" ? { ...line, state: "ok" } : line)),
+          { text, state: index === lines.length - 1 ? "ok" : "wait" },
+        ];
+        if (index === lines.length - 1) {
+          done();
+          job.running = false;
+        }
+      },
+      350 * (index + 1),
+    );
+  });
+  return { ok: true };
+};
+
+const connectBots = () => {
+  for (const item of state.bots) {
+    item.connected = true;
+    if (item.admin) {
+      item.ok = true;
+      item.error = "";
+    }
+  }
+};
+
 const bot = (id, name, extra = {}) => ({
   id,
   name,
@@ -193,7 +261,7 @@ const rules = {
   need_title: true,
 };
 
-const sources = () => ({
+const sourceState = {
   settings: rules,
   today: 14,
   last_pass: now() - 900,
@@ -246,7 +314,50 @@ const sources = () => ({
       },
     ],
   },
-});
+};
+
+const sources = () => sourceState;
+
+const localBucket = (status) =>
+  status === "waiting" || status === "uploading" || status === "checking" ? "busy" : status;
+
+const eachLocalFile = (visit) => {
+  for (const category of localFiles.categories) {
+    for (const group of category.groups) {
+      for (const item of group.files) {
+        visit(item);
+      }
+    }
+  }
+};
+
+const recountLocal = () => {
+  const totals = {
+    local: { count: 0, bytes: 0 },
+    busy: { count: 0, bytes: 0 },
+    synced: { count: 0, bytes: 0 },
+    problem: { count: 0, bytes: 0 },
+  };
+  eachLocalFile((item) => {
+    const bucket = totals[localBucket(item.status)];
+    if (bucket) {
+      bucket.count += 1;
+      bucket.bytes += item.size;
+    }
+  });
+  localFiles.totals = totals;
+};
+
+const dropLocalFiles = (keep) => {
+  for (const category of localFiles.categories) {
+    for (const group of category.groups) {
+      group.files = group.files.filter(keep);
+    }
+    category.groups = category.groups.filter((group) => group.files.length > 0);
+  }
+  localFiles.categories = localFiles.categories.filter((category) => category.groups.length > 0);
+  recountLocal();
+};
 
 const homeVideos = {
   channel: 1_000_000_020,
@@ -319,12 +430,12 @@ const series = () => {
 /** The answers to reading, by path. */
 export const reads = {
   "/panel/state": () => state,
-  "/panel/jobs": () => ({ running: false }),
+  "/panel/jobs": jobView,
   "/panel/update": () => ({
-    current: "0.4.0",
+    current: currentVersion,
     channel: "stable",
-    latest: "0.5.0",
-    available: true,
+    latest: LATEST,
+    available: currentVersion !== LATEST,
     url: "https://github.com/Aryan-mor/jellyfin-telegram/releases",
   }),
   "/panel/home": () => homeVideos,
@@ -345,29 +456,414 @@ export const changes = {
     state.senders = senders;
     return { ok: true, senders };
   },
-  "/panel/settings": () => ({ ok: true, restart: true }),
-  "/panel/mirrors/check": () => ({
-    ok: false,
-    fixed: 0,
-    bots: [
-      { id: 1, name: "@sample_one_bot", state: "ok" },
-      { id: 3, name: "@sample_three_bot", state: "missing", detail: "add it as an admin" },
-    ],
-  }),
+  "/panel/bots": ({ add, remove }) => {
+    if (add) {
+      const id = Number(String(add).split(":")[0]);
+      if (Number.isFinite(id) && id > 0 && !state.bots.some((item) => item.id === id)) {
+        state.bots.push(bot(id, `bot_${id}`, { connected: false, ok: false, admin: false }));
+      }
+      return { ok: true, restart: true };
+    }
+    if (remove) {
+      state.bots = state.bots.filter((item) => item.id !== remove);
+    }
+    return { ok: true, restart: true };
+  },
+  "/panel/settings": (body) => {
+    if (body.channel) {
+      state.channel_title = String(body.channel);
+    }
+    if (body.language !== undefined) {
+      state.language = body.language;
+    }
+    if (body.subdl !== undefined) {
+      state.subdl_set = body.subdl !== "";
+    }
+    if (body.gemini !== undefined) {
+      state.gemini_set = body.gemini !== "";
+    }
+    if (body.api_id) {
+      state.api_id = Number(body.api_id);
+      state.default_api = false;
+    }
+    return { ok: true, restart: true };
+  },
+  "/panel/restart": () => {
+    connectBots();
+    return { ok: true };
+  },
+  "/panel/update": () => {
+    installUpdate();
+    connectBots();
+    return { ok: true };
+  },
+  "/panel/ui-language": ({ language }) => {
+    state.ui_language = language;
+    return { ok: true, language };
+  },
+  "/panel/search": ({ on }) => {
+    state.telegram_search = on;
+    return { ok: true };
+  },
+  "/panel/index-quality": ({ qualities }) => {
+    state.index_qualities = qualities ?? [];
+    return { ok: true, qualities: state.index_qualities };
+  },
+  "/panel/bots/create": ({ count }) => {
+    const n = Math.min(3, Math.max(1, Number(count) || 1));
+    return startJob(
+      Array.from({ length: n }, (_, index) => `Making bot ${index + 1}`),
+      () => {
+        for (let index = 0; index < n; index += 1) {
+          const id = nextBot;
+          nextBot += 1;
+          state.bots.push(
+            bot(id, `sample_new_bot_${id}`, { connected: false, ok: false, admin: true }),
+          );
+        }
+      },
+    );
+  },
+  "/panel/bots/reuse": ({ usernames }) =>
+    startJob(["Reusing selected bots"], () => {
+      for (const name of usernames ?? []) {
+        const id = nextBot;
+        nextBot += 1;
+        state.bots.push(
+          bot(id, String(name).replace(/^@/, ""), { connected: false, ok: false, admin: true }),
+        );
+      }
+      job.owned = [];
+    }),
+  "/panel/mirrors/create": ({ title, username, kinds, public: isPublic }) =>
+    startJob(["Creating the channel", "Making bots admins"], () => {
+      const id = nextMirror;
+      nextMirror += 1;
+      const name = username || `sample_mirror_${id}`;
+      state.mirrors.push({
+        id,
+        channel_id: 1_000_000_100 + id,
+        title: title || `Mirror ${id}`,
+        kinds: kinds ?? ["movie"],
+        sent: 0,
+        ...(isPublic === false ? {} : { username: name }),
+      });
+      job.result = { link: isPublic === false ? "" : `https://t.me/${name}` };
+    }),
+  "/panel/mirrors/visibility": ({ id, public: isPublic }) => {
+    const mirror = state.mirrors.find((item) => item.id === id);
+    if (mirror) {
+      if (isPublic) {
+        mirror.username = mirror.username || `sample_mirror_${id}`;
+      } else {
+        delete mirror.username;
+      }
+    }
+    return { ok: true };
+  },
+  "/panel/mirrors/save": ({ id, kinds }) => {
+    const mirror = state.mirrors.find((item) => item.id === id);
+    if (mirror) {
+      mirror.kinds = kinds;
+    }
+    return { ok: true };
+  },
+  "/panel/mirrors/remove": ({ id }) => {
+    state.mirrors = state.mirrors.filter((item) => item.id !== id);
+    return { ok: true };
+  },
+  "/panel/mirrors/admin": () => ({ ok: true }),
+  "/panel/mirrors/add": ({ channel, kinds }) => {
+    const id = nextMirror;
+    nextMirror += 1;
+    state.mirrors.push({
+      id,
+      channel_id: 1_000_000_100 + id,
+      title: String(channel || `Mirror ${id}`),
+      kinds: kinds ?? ["movie"],
+      sent: 0,
+    });
+    return { ok: true };
+  },
+  "/panel/mirrors/check": ({ fix }) => {
+    if (fix) {
+      botsFixed = true;
+      for (const item of state.bots) {
+        if (item.connected) {
+          item.admin = true;
+          item.ok = true;
+          item.error = "";
+        }
+      }
+      for (const mirror of state.mirrors) {
+        delete mirror.error;
+      }
+    }
+    return botsFixed
+      ? {
+          ok: true,
+          fixed: fix ? 1 : 0,
+          bots: [
+            { id: 1, name: "@sample_one_bot", state: "ok" },
+            { id: 3, name: "@sample_three_bot", state: "ok" },
+          ],
+        }
+      : {
+          ok: false,
+          fixed: 0,
+          bots: [
+            { id: 1, name: "@sample_one_bot", state: "ok" },
+            { id: 3, name: "@sample_three_bot", state: "missing", detail: "add it as an admin" },
+          ],
+        };
+  },
   "/panel/forum/trust_lookup": () => ({ fingerprint: "1111 2222 3333" }),
-  "/panel/accounts/login": ({ phone, code }) => {
-    if (phone !== undefined) {
+  "/panel/forum/group": ({ on }) => {
+    state.forum.group = on;
+    return { message: "", restart: true };
+  },
+  "/panel/forum/originals": ({ on }) => {
+    state.forum.delete_originals = on;
+    return { message: "", restart: false };
+  },
+  "/panel/forum/recheck": () => ({ message: "Running.", restart: false }),
+  "/panel/forum/trust_add": ({ fingerprint, username }) => {
+    const key = fingerprint || username;
+    if (key && !trusted.some((item) => item.fingerprint === key)) {
+      trusted.push({ fingerprint: key, manual: true, verified: 0 });
+    }
+    return { message: "", restart: false };
+  },
+  "/panel/forum/trust_remove": ({ fingerprint }) => {
+    const index = trusted.findIndex((item) => item.fingerprint === fingerprint);
+    if (index >= 0) {
+      trusted.splice(index, 1);
+    }
+    return { message: "", restart: false };
+  },
+  "/panel/accounts/login": ({ phone, code, password, cancel, resend }) => {
+    if (cancel) {
+      return { step: "phone" };
+    }
+    if (resend || phone !== undefined) {
       return { step: "code", note: "The code is in the Telegram app." };
     }
-    return code === undefined ? { step: "done" } : { step: "password" };
+    if (code !== undefined) {
+      return { step: "password" };
+    }
+    if (password === undefined) {
+      return { step: "done" };
+    }
+    const id = nextAccount;
+    nextAccount += 1;
+    state.telegram.sessions.push({
+      user_id: id,
+      username: `sample_${id}`,
+      connected: true,
+      admin: true,
+      max_bytes: 2_000_000_000,
+    });
+    return { step: "done" };
+  },
+  "/panel/accounts/logout": ({ user_id }) => {
+    state.telegram.sessions = state.telegram.sessions.filter((item) => item.user_id !== user_id);
+    return { ok: true };
+  },
+  "/panel/accounts/pace": (pace) => {
+    state.pace = { ...state.pace, ...pace };
+    return { ok: true };
   },
   "/panel/sources/discover": ({ page }) => ({
     page,
     pages: 2,
     items: [{ n: 1, ref: "@sample_channel", score: 12, members: 5400, title: "Sample channel" }],
   }),
+  "/panel/sources/settings": (body) => {
+    Object.assign(sourceState.settings, body);
+    return { ok: true };
+  },
+  "/panel/sources/news": ({ enabled }) => {
+    sourceState.news.settings.enabled = enabled;
+    return { ok: true };
+  },
+  "/panel/sources/news_settings": (body) => {
+    Object.assign(sourceState.news.settings, body);
+    return { ok: true };
+  },
+  "/panel/sources/add": ({ channel }) => {
+    const id = nextSource;
+    nextSource += 1;
+    sourceState.sources.push({
+      id,
+      title: String(channel),
+      username: String(channel).replace(/^@/, ""),
+      channel_id: 1_000_000_010 + id,
+      enabled: true,
+      copied: 0,
+    });
+    return { source: { no_forwards: false } };
+  },
+  "/panel/sources/news_add": ({ channel }) => {
+    const id = nextSource;
+    nextSource += 1;
+    sourceState.news.channels.push({
+      id,
+      title: String(channel),
+      username: String(channel).replace(/^@/, ""),
+      channel_id: 1_000_000_010 + id,
+      enabled: true,
+    });
+    return { source: { no_forwards: false } };
+  },
+  "/panel/sources/remove": ({ id }) => {
+    sourceState.sources = sourceState.sources.filter((item) => item.id !== id);
+    return { ok: true };
+  },
+  "/panel/sources/news_remove": ({ id }) => {
+    sourceState.news.channels = sourceState.news.channels.filter((item) => item.id !== id);
+    return { ok: true };
+  },
+  "/panel/sources/pause": ({ id, enabled }) => {
+    const source = sourceState.sources.find((item) => item.id === id);
+    if (source) {
+      source.enabled = enabled ?? !source.enabled;
+    }
+    return { ok: true };
+  },
+  "/panel/sources/news_pause": ({ id, enabled }) => {
+    const source = sourceState.news.channels.find((item) => item.id === id);
+    if (source) {
+      source.enabled = enabled ?? !source.enabled;
+    }
+    return { ok: true };
+  },
+  "/panel/sources/lookback": ({ id, days, look_back_days }) => {
+    const source = sourceState.sources.find((item) => item.id === id);
+    if (source) {
+      source.look_back_days = days ?? look_back_days;
+    }
+    return { ok: true };
+  },
+  "/panel/sources/news_lookback": ({ id, days, look_back_days }) => {
+    const source = sourceState.news.channels.find((item) => item.id === id);
+    if (source) {
+      source.look_back_days = days ?? look_back_days;
+    }
+    return { ok: true };
+  },
+  "/panel/sources/strict": ({ id, strict }) => {
+    const source = sourceState.sources.find((item) => item.id === id);
+    if (source) {
+      source.strict = strict;
+    }
+    return { ok: true };
+  },
+  "/panel/sources/news_strict": ({ id, strict }) => {
+    const source = sourceState.news.channels.find((item) => item.id === id);
+    if (source) {
+      source.strict = strict;
+    }
+    return { ok: true };
+  },
+  "/panel/sources/check": () => ({ ok: true }),
+  "/panel/sources/rescan": () => ({ ok: true }),
+  "/panel/sources/discover_add": ({ ref, tag }) => {
+    const id = nextSource;
+    nextSource += 1;
+    const channel = {
+      id,
+      title: String(ref),
+      username: String(ref).replace(/^@/, ""),
+      channel_id: 1_000_000_010 + id,
+      enabled: true,
+      copied: 0,
+    };
+    if (tag === "news") {
+      sourceState.news.channels.push(channel);
+    } else {
+      sourceState.sources.push(channel);
+    }
+    return { ok: true };
+  },
   "/panel/home/sync": () => ({ queued: 1 }),
-  "/panel/local/upload": ({ ids }) => ({ done: ids.length, bytes: 2e9 }),
-  "/panel/local/delete": ({ ids }) => ({ done: ids.length, bytes: 2e9 }),
-  "/panel/auto-filter": (filter) => ({ filter, configured: true }),
+  "/panel/home/channel": ({ channel }) => {
+    homeVideos.channel = 1_000_000_020;
+    homeVideos.title = String(channel);
+    return { ok: true, restart: true };
+  },
+  "/panel/home/folder": ({ path, remove }) => {
+    const folder = String(path ?? "");
+    if (remove) {
+      homeVideos.folders = homeVideos.folders.filter((item) => item.path !== folder);
+    } else if (folder !== "") {
+      homeVideos.folders.push({ path: folder, files: 0 });
+    }
+    return { ok: true };
+  },
+  "/panel/local/upload": ({ ids }) => {
+    const want = new Set(ids ?? []);
+    let done = 0;
+    let bytes = 0;
+    let skipped = 0;
+    eachLocalFile((item) => {
+      if (!want.has(item.id)) {
+        return;
+      }
+      if (item.status === "local" || item.status === "problem") {
+        item.status = "waiting";
+        item.state = "";
+        item.note = "";
+        done += 1;
+        bytes += item.size;
+      } else {
+        skipped += 1;
+      }
+    });
+    recountLocal();
+    return { done, bytes, skipped };
+  },
+  "/panel/local/delete": ({ ids }) => {
+    const want = new Set(ids ?? []);
+    let done = 0;
+    let bytes = 0;
+    dropLocalFiles((item) => {
+      if (want.has(item.id) && item.status === "synced") {
+        done += 1;
+        bytes += item.size;
+        return false;
+      }
+      return true;
+    });
+    return { done, bytes, skipped: 0, errors: [] };
+  },
+  "/panel/local/scan": () => {
+    localFiles.scanned = now();
+    return { ok: true };
+  },
+  "/panel/local/cancel": ({ ids }) => {
+    const want = new Set(ids ?? []);
+    eachLocalFile((item) => {
+      if (want.has(item.id) && (item.status === "waiting" || item.status === "problem")) {
+        item.status = "local";
+        item.state = "";
+        item.note = "";
+      }
+    });
+    recountLocal();
+    return { ok: true };
+  },
+  "/panel/local/folder": ({ add, remove }) => {
+    if (add) {
+      localFiles.folders.push({ path: add, files: 0, bytes: 0 });
+    }
+    if (remove) {
+      localFiles.folders = localFiles.folders.filter((item) => item.path !== remove);
+    }
+    return { ok: true };
+  },
+  "/panel/auto-filter": (filter) => {
+    autoFilter.filter = filter;
+    autoFilter.configured = true;
+    return { filter, configured: true };
+  },
 };

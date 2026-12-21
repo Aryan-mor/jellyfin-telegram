@@ -1,6 +1,7 @@
 import { app, BrowserWindow, nativeTheme, session } from "electron";
 import path from "node:path";
 import { APP_ORIGIN } from "./app-protocol";
+import { appIcon } from "./icon";
 import { openLink } from "./links";
 
 const PRELOAD = path.join(import.meta.dirname, "../preload/index.cjs");
@@ -41,7 +42,8 @@ export const openMainWindow = () => {
     minHeight: 560,
     show: false,
     autoHideMenuBar: true,
-    title: "Jellyfin Telegram",
+    title: app.isPackaged ? "Jellyfin Telegram" : "Jellyfin Telegram (dev)",
+    icon: appIcon(),
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#020618" : "#ffffff",
     webPreferences: {
       preload: PRELOAD,
@@ -51,6 +53,11 @@ export const openMainWindow = () => {
     },
   });
   lockDown(window);
+  if (!app.isPackaged) {
+    window.on("page-title-updated", (event) => {
+      event.preventDefault();
+    });
+  }
   window.once("ready-to-show", () => {
     window.show();
   });

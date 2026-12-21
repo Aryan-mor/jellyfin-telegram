@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { confirm } from "@/components/confirm";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
@@ -9,6 +10,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { promoteMissingBots } from "@/features/channel/bot-check";
 import { botName } from "@/features/service/names";
 import { useRefreshState } from "@/features/service/queries";
 import type { Bot } from "@/features/service/schema";
@@ -28,7 +30,17 @@ const BotStatus = ({ bot: { connected, ok, admin, error } }: { bot: Bot }) => {
 
 const BotRow = ({ bot, isLast }: { bot: Bot; isLast: boolean }) => {
   const refresh = useRefreshState();
-  const { busy, start } = useAction<"remove">();
+  const { busy, start } = useAction<"admin" | "remove">();
+  const needsAdmin = bot.connected && !(bot.ok && bot.admin);
+
+  const makeAdmin = async () => {
+    const result = await promoteMissingBots();
+    if (result.error !== "") {
+      throw new Error(result.error);
+    }
+    toast(t("{{name}} is an admin.", { name: botName(bot) }));
+    await refresh();
+  };
 
   const remove = async () => {
     const agreed = await confirm({
@@ -55,18 +67,33 @@ const BotRow = ({ bot, isLast }: { bot: Bot; isLast: boolean }) => {
         <BotStatus bot={bot} />
       </TableCell>
       <TableCell className="text-end">
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={isLast}
-          loading={busy !== null}
-          title={isLast ? t("Keep at least one bot") : undefined}
-          onClick={() => {
-            start("remove", remove);
-          }}
-        >
-          {t("Remove")}
-        </Button>
+        <div className="flex justify-end gap-1">
+          {needsAdmin && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy !== null}
+              loading={busy === "admin"}
+              onClick={() => {
+                start("admin", makeAdmin);
+              }}
+            >
+              {t("Make admin")}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={isLast || busy !== null}
+            loading={busy === "remove"}
+            title={isLast ? t("Keep at least one bot") : undefined}
+            onClick={() => {
+              start("remove", remove);
+            }}
+          >
+            {t("Remove")}
+          </Button>
+        </div>
       </TableCell>
     </TableRow>
   );

@@ -226,6 +226,7 @@
   "Look up": "Suchen",
   "Look up a requested title on Telegram and copy a file that is found.": "Suchen du auf Telegram nach einem gewünschten Titel und kopieren du eine gefundene Datei.",
   "Main channel": "Hauptkanal",
+  "Make admin": "Zum Admin machen",
   "Make private": "Privat machen",
   "Make public": "Öffentlich machen",
   "Make the bot an admin of the library channel.": "Mach den Bot zum Admin des Bibliothekskanals.",
@@ -585,6 +586,7 @@
   "{{n}} events": "{{n}} Ereignisse",
   "{{n}} h ago": "vor {{n}} Std.",
   "{{n}} min ago": "vor {{n}} Min.",
+  "{{name}} is an admin.": "{{name}} ist Admin.",
   "{{size}} can be deleted from here": "{{size}} können hier gelöscht werden",
   "{{size}} to free once uploaded": "{{size}} kostenlos nach dem Hochladen"
 }

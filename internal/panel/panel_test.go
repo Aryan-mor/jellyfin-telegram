@@ -218,6 +218,28 @@ func TestAddBotIsCheckedBeforeItIsSaved(t *testing.T) {
 	}
 }
 
+func TestRemovingABotDoesNotNeedTheOthersToBeAdmin(t *testing.T) {
+	srv, path := serve(t, func(context.Context, int, string, int64, []string) (setup.Report, error) {
+		t.Fatal("verify should not run when a bot is removed")
+		return setup.Report{}, nil
+	}, nil)
+	res, err := http.Post(srv.URL+"/panel/bots?code=secret", "application/json", strings.NewReader(`{"remove":222}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", res.StatusCode)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(saved), "222:secret-bbbb") || !strings.Contains(string(saved), "111:secret-aaaa") {
+		t.Fatalf("file = %s", saved)
+	}
+}
+
 func TestSavingTheAPIKeepsTheLanguage(t *testing.T) {
 	srv, path := serve(t, func(context.Context, int, string, int64, []string) (setup.Report, error) {
 		return setup.Report{Bots: []setup.BotReport{{Name: "@reader", OK: true}}}, nil

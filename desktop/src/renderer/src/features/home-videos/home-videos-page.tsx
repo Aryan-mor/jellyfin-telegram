@@ -27,12 +27,14 @@ const toneOf = (status: string): Tone => {
 };
 
 const ChannelCard = ({ home }: { home: HomeVideos }) => {
+  const { refetch } = useHomeVideos();
   const { busy, start } = useAction<"save">();
   const [channel, setChannel] = useState("");
   const save = async () => {
     await write("/panel/home/channel", { channel: channel.trim() });
     setChannel("");
     toast(t("Saved. Restart to use it."));
+    await refetch();
   };
   return (
     <Section

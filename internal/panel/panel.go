@@ -956,7 +956,14 @@ func (p *panel) handleBots(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "keep at least one bot")
 			return
 		}
-		tokens = next
+		// Dropping a bot must work even when another bot is not an admin. A Telegram
+		// check of the remaining bots would refuse that save and leave the bad bot in place.
+		if err := setup.UpdateEnv(p.o.EnvPath, map[string]string{"TELEGRAM_BOT_TOKENS": strings.Join(next, ",")}); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "restart": true})
+		return
 	default:
 		writeError(w, http.StatusBadRequest, "nothing to change")
 		return
