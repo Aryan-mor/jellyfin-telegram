@@ -1,6 +1,11 @@
 package tgpool
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+)
 
 func TestPreciseSpans(t *testing.T) {
 	got := preciseSpans(100, 50, 10_000)
@@ -18,5 +23,25 @@ func TestPreciseSpans(t *testing.T) {
 		if sp.Offset/1_048_576 != (sp.Offset+int64(sp.Limit)-1)/1_048_576 {
 			t.Fatalf("crosses a block %+v", sp)
 		}
+	}
+}
+
+func TestPagesAlreadyReadDoNotWaitForPlayback(t *testing.T) {
+	p := pool(1, &fakeWorker{id: 1, onGet: full})
+	playing := false
+	p.SetPlaying(func() bool { return playing })
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	r := p.Open(ctx, 1, 2, 1<<20)
+	buf := make([]byte, 12)
+	if _, err := r.ReadAt(buf, 100); err != nil {
+		t.Fatal(err)
+	}
+	playing = true
+	if _, err := r.ReadAt(buf, 200); err != nil {
+		t.Fatalf("a page that is already here waited: %v", err)
+	}
+	if _, err := r.ReadAt(buf, 5000); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a new read did not step aside for playback: %v", err)
 	}
 }

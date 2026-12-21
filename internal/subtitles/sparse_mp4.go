@@ -5,8 +5,9 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"sort"
 	"strings"
+
+	"golang.org/x/sync/errgroup"
 )
 
 func extractMP4(ctx context.Context, r io.ReaderAt, size int64, want []ExtractTrack) (map[int][]byte, error) {
@@ -46,12 +47,22 @@ func extractMP4(ctx context.Context, r io.ReaderAt, size int64, want []ExtractTr
 	for _, t := range want {
 		wantPos[t.Position] = t
 	}
-	out := map[int][]byte{}
+	var pieces []piece
 	for pos, t := range wantPos {
 		if pos < 0 || pos >= len(traks) || !traks[pos].subtitle || t.Ext != "srt" {
 			return nil, unsupported("mp4 track is not a text subtitle")
 		}
-		file, err := readMP4Track(r, size, traks[pos])
+		for _, s := range traks[pos].samples {
+			if s.off < 0 || s.n < 0 || s.off+int64(s.n) > size {
+				return nil, unsupported("subtitle sample is outside the file")
+			}
+			pieces = append(pieces, piece{s.off, s.off + int64(s.n)})
+		}
+	}
+	merged := mergeReads(r, size, pieces)
+	out := map[int][]byte{}
+	for pos := range wantPos {
+		file, err := readMP4Track(ctx, merged, traks[pos])
 		if err != nil {
 			return nil, err
 		}
@@ -306,53 +317,27 @@ func co64(body []byte) []int64 {
 	return out
 }
 
-func readMP4Track(r io.ReaderAt, size int64, tr mp4Track) ([]byte, error) {
-	samples := append([]mp4Sample(nil), tr.samples...)
-	sort.SliceStable(samples, func(i, j int) bool { return samples[i].off < samples[j].off })
-	for _, s := range samples {
-		if s.off < 0 || s.n < 0 || s.off+int64(s.n) > size {
-			return nil, unsupported("subtitle sample is outside the file")
-		}
-	}
-	type piece struct {
-		off, end int64
-		idx      []int
-	}
-	var groups []piece
-	for i, s := range samples {
-		end := s.off + int64(s.n)
-		if len(groups) > 0 && s.off <= groups[len(groups)-1].end+1024 {
-			if end > groups[len(groups)-1].end {
-				groups[len(groups)-1].end = end
+func readMP4Track(ctx context.Context, r io.ReaderAt, tr mp4Track) ([]byte, error) {
+	got := make([][]byte, len(tr.samples))
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(indexReads)
+	for i, s := range tr.samples {
+		g.Go(func() error {
+			if err := ctx.Err(); err != nil {
+				return err
 			}
-			groups[len(groups)-1].idx = append(groups[len(groups)-1].idx, i)
-			continue
-		}
-		groups = append(groups, piece{off: s.off, end: end, idx: []int{i}})
+			var err error
+			got[i], err = readFullAt(r, s.off, s.n)
+			return err
+		})
 	}
-	got := make([][]byte, len(samples))
-	for _, g := range groups {
-		buf, err := readFullAt(r, g.off, int(g.end-g.off))
-		if err != nil {
-			return nil, err
-		}
-		for _, i := range g.idx {
-			s := samples[i]
-			at := int(s.off - g.off)
-			if at < 0 || at+s.n > len(buf) {
-				return nil, unsupported("subtitle sample is outside the file")
-			}
-			got[i] = buf[at : at+s.n]
-		}
-	}
-	byOff := map[int64][]byte{}
-	for i, s := range samples {
-		byOff[s.off] = got[i]
+	if err := g.Wait(); err != nil {
+		return nil, err
 	}
 	var b strings.Builder
 	n := 0
-	for _, s := range tr.samples {
-		text := tx3gText(byOff[s.off])
+	for i, s := range tr.samples {
+		text := tx3gText(got[i])
 		if strings.TrimSpace(text) == "" {
 			continue
 		}

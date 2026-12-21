@@ -45,6 +45,12 @@ const (
 	maxMeta  = 8 << 20
 	maxCues  = 16 << 20
 	maxBlock = 4 << 20
+
+	// maxHead is the longest element head: a four byte id and an eight byte size.
+	maxHead = 12
+	// blockGuess is how much of a subtitle block is fetched before its size is known. A line of
+	// dialogue fits. The rest of a longer block is read on its own.
+	blockGuess = 512
 )
 
 type mkElem struct {
@@ -397,6 +403,7 @@ func cuesToFiles(ctx context.Context, r io.ReaderAt, size, segData, scale int64,
 		}
 	}
 
+	r = mergeReads(r, size, cuePieces(segData, grouped))
 	var clusterMu sync.Mutex
 	clusters := map[int64]int64{}
 	clusterAt := func(pos int64) (int64, error) {
@@ -422,8 +429,9 @@ func cuesToFiles(ctx context.Context, r io.ReaderAt, size, segData, scale int64,
 	out := map[int][]byte{}
 	for pos, refs := range grouped {
 		hits := make([]blockHit, len(refs))
-		g, _ := errgroup.WithContext(ctx)
-		g.SetLimit(8)
+		// One failed read ends the track, instead of asking Telegram for all the others first.
+		g, ctx := errgroup.WithContext(ctx)
+		g.SetLimit(indexReads)
 		for i, ref := range refs {
 			g.Go(func() error {
 				if err := ctx.Err(); err != nil {
@@ -461,6 +469,21 @@ func cuesToFiles(ctx context.Context, r io.ReaderAt, size, segData, scale int64,
 		out[pos] = file
 	}
 	return out, nil
+}
+
+// cuePieces is where the wanted blocks and the heads of their clusters lie. A cue counts from the
+// end of the cluster's head, whose length is only known once it is read, so a block's piece covers
+// every place it can start.
+func cuePieces(segData int64, grouped map[int][]cueRef) []piece {
+	var out []piece
+	for _, refs := range grouped {
+		for _, ref := range refs {
+			cluster := segData + ref.cluster
+			block := cluster + ref.rel
+			out = append(out, piece{cluster, cluster + maxHead}, piece{block, block + maxHead + blockGuess})
+		}
+	}
+	return out
 }
 
 func extForCodec(codec, ext string) bool {
@@ -602,7 +625,7 @@ func pullHead(r io.ReaderAt, off, limit int64) (id uint64, data int64, size int6
 	if off < 0 || off >= limit {
 		return 0, 0, 0, false, io.ErrUnexpectedEOF
 	}
-	n := int(min(int64(12), limit-off))
+	n := int(min(int64(maxHead), limit-off))
 	buf, err := readFullAt(r, off, n)
 	if err != nil {
 		return 0, 0, 0, false, err

@@ -240,13 +240,33 @@ depends on the user's subtitle preferences.
 ### Subtitle archive
 
 Identifying tracks needs only the head of a file, but their text is spread through all of it. So
-each file is read in full exactly once, in the background, and the result is kept in the channel.
-`internal/subarchive` handles one video at a time and takes the cheapest source available:
+each file is handled once, in the background, and the result is kept in the channel.
+`internal/subarchive` takes the cheapest source available:
 
 1. An archive already in the channel, which needs no video read.
 2. Tracks Jellyfin already extracted, found complete in its cache.
-3. A single ffmpeg pass over the file, sent with the `X-Jftg-Background` header. The gateway limits
-   that request to `SUBTITLE_EXTRACT_MB_PER_SEC` and holds it for 20 s after any other read.
+3. The container's own index. Matroska cues and the MP4 sample table say where each line of dialogue
+   is, so only those bytes are read, usually well under 1% of the file. Pieces closer than 4 KiB come
+   in one read, because the tracks of a film lie side by side. On films with 43 tracks that halves
+   the calls to Telegram, from about 3500 to 1750.
+4. One ffmpeg pass over the file, when the index lists only the video. It is sent with the
+   `X-Jftg-Background` header. The gateway limits that request to `SUBTITLE_EXTRACT_MB_PER_SEC` and
+   holds it for 20 s after somebody watches something.
+
+The newest post is handled first, after files a person sent by hand. Sources 1 to 3 and source 4 have
+a loop each, and so does the hourly check of the cache. A whole read of a 2 GiB file took 45 minutes,
+and a new film must not wait for that.
+
+In a shared library a file is claimed right before its work starts. The claim is written in the
+caption and read back after 4 s, and the claim that is there by then wins. A claim lapses after two hours
+and counts from the caption's edit date, so a renewed claim must differ from the old one: writing the
+same text edits nothing.
+
+**Automatic reads are not playback.** Any plain read through the gateway counts as somebody watching.
+For 20 s after it, background reads pause and three bots are kept for playback. Reads the service
+causes itself must therefore say so. A call that makes Jellyfin read a file runs inside
+`Engine.BeginProbe`. The service's own short reads send `X-Jftg-Background: short`, which changes
+nothing about their speed.
 
 The tracks go to `<data>/subtitles/<first 2 of id>/<dashed id>/<index>.<ext>`, which is where
 Jellyfin looks. Four details matter:

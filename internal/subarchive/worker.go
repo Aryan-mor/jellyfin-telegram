@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Aryan-mor/jellyfin-telegram/internal/catalog"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/indexqual"
@@ -39,7 +40,9 @@ type Extractor interface {
 	ExtractTracks(ctx context.Context, url string, tracks []subtitles.ExtractTrack, dir string) error
 }
 
-// Worker handles one video at a time, so a whole library cannot flood Telegram.
+// Worker handles one video at a time in each of its two lanes, so a whole library cannot flood
+// Telegram. RunOnce takes the files whose subtitles can be picked out. RunWhole takes the few that
+// have to be read from start to end, which lasts most of an hour and must not hold up the others.
 type Worker struct {
 	Catalog       *catalog.Catalog
 	Client        *jellyfin.Client
@@ -48,7 +51,7 @@ type Worker struct {
 	Extractor     Extractor
 	Resolver      *subtitles.Resolver // nil skips replacing hollow tracks
 	SubtitlesRoot string              // Jellyfin's data/subtitles folder as seen from here
-	// Open reads ranges of a channel file. Nil falls back to reading the whole video.
+	// Open reads ranges of a channel file. Nil reads every video whole.
 	Open      func(ctx context.Context, f media.File) io.ReaderAt
 	StreamURL func(messageID int) string
 	Log       *slog.Logger
@@ -58,6 +61,8 @@ type Worker struct {
 	// Settings is the settings file. When a picture-size list is set, other sizes stay pending
 	// and are not extracted. Empty means every size, so widening the list picks them up later.
 	Settings string
+
+	parked parked
 }
 
 // Forum is the supergroup claim. Claim is false when another installation holds the file.
@@ -75,13 +80,26 @@ type Forum interface {
 // errWait means another installation is doing this file. It is not a failed try.
 var errWait = errors.New("claimed elsewhere")
 
-// RunOnce handles the next video that needs work and reports whether it did anything.
+// errWhole means only a read of the whole video can give the subtitles.
+var errWhole = errors.New("needs a read of the whole file")
+
+// RunOnce handles the next video that needs work and reports whether it did anything. A video that
+// needs a read of the whole file is left for RunWhole.
 func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
+	return w.next(ctx, false)
+}
+
+// RunWhole handles the next video RunOnce left behind and reports whether it did anything.
+func (w *Worker) RunWhole(ctx context.Context) (bool, error) {
+	return w.next(ctx, true)
+}
+
+func (w *Worker) next(ctx context.Context, whole bool) (bool, error) {
 	pending, err := w.Catalog.ExtractPending(ctx, maxTries)
 	if err != nil || len(pending) == 0 {
 		return false, err
 	}
-	pending = w.kept(pending)
+	pending = w.parked.ready(w.kept(pending), whole, time.Now())
 	if len(pending) == 0 {
 		return false, nil
 	}
@@ -98,18 +116,25 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 		if !ok {
 			continue
 		}
-		if err := w.process(ctx, f, match, userID); err != nil {
+		if err := w.process(ctx, f, match, userID, whole); err != nil {
 			if ctx.Err() != nil {
 				return false, ctx.Err()
 			}
 			if errors.Is(err, errWait) {
+				w.parked.wait(f.MessageID, time.Now().Add(claimedElsewhere))
 				continue
+			}
+			if errors.Is(err, errWhole) {
+				w.parked.whole(f.MessageID)
+				return true, nil
 			}
 			w.Log.Warn("subtitle archive failed, will retry", "message", f.MessageID, "err", err)
 			if terr := w.Catalog.AddExtractTry(ctx, f.MessageID); terr != nil {
 				return false, terr
 			}
+			return true, nil
 		}
+		w.parked.forget(f.MessageID)
 		return true, nil
 	}
 	return false, nil
@@ -155,7 +180,7 @@ func (w *Worker) Verify(ctx context.Context) error {
 		if !ok {
 			continue
 		}
-		info, err := w.Client.SubtitleStreams(ctx, match.SourceID, userID)
+		info, err := w.Prober.SubtitleStreams(ctx, f, match.SourceID, userID)
 		if err != nil {
 			return err
 		}
@@ -169,13 +194,13 @@ func (w *Worker) Verify(ctx context.Context) error {
 	return nil
 }
 
-func (w *Worker) process(ctx context.Context, f media.File, m jellyfin.Located, userID string) error {
+func (w *Worker) process(ctx context.Context, f media.File, m jellyfin.Located, userID string, whole bool) error {
 	if w.Forum != nil && m.Item.IMDb() != "" {
 		if err := w.Forum.FillIMDb(ctx, f, m.Item.IMDb()); err != nil {
 			return err
 		}
 	}
-	info, err := w.Client.SubtitleStreams(ctx, m.SourceID, userID)
+	info, err := w.Prober.SubtitleStreams(ctx, f, m.SourceID, userID)
 	if err != nil {
 		return err
 	}
@@ -202,9 +227,8 @@ func (w *Worker) process(ctx context.Context, f media.File, m jellyfin.Located, 
 				return errWait
 			}
 		}
-		// Only this path reads the whole video, and only when the container has no subtitle index.
-		w.Log.Info("extracting subtitles", "message", f.MessageID, "tracks", len(info.Extractable), "mib", f.Size>>20)
-		if entries, err = w.extract(ctx, f, info); err != nil {
+		w.Log.Info("extracting subtitles", "message", f.MessageID, "tracks", len(info.Extractable), "mib", f.Size>>20, "whole", whole)
+		if entries, err = w.extract(ctx, f, info, whole); err != nil {
 			return err
 		}
 	}
@@ -320,7 +344,26 @@ func (w *Worker) findArchive(ctx context.Context, f media.File) (media.Attachmen
 	return other, found, nil
 }
 
-func (w *Worker) extract(ctx context.Context, f media.File, info jellyfin.SubtitleInfo) ([]Entry, error) {
+func (w *Worker) extract(ctx context.Context, f media.File, info jellyfin.SubtitleInfo, whole bool) ([]Entry, error) {
+	if whole {
+		return w.extractWhole(ctx, f, info)
+	}
+	if w.Open == nil || f.Size <= 0 {
+		return nil, errWhole
+	}
+	entries, n, err := w.extractSparse(ctx, f, info)
+	if errors.Is(err, subtitles.ErrSparseUnsupported) {
+		w.Log.Info("subtitles need a read of the whole file, leaving it for later", "message", f.MessageID, "why", err)
+		return nil, errWhole
+	}
+	if err != nil {
+		return nil, err
+	}
+	w.Log.Info("subtitles taken from the container index", "message", f.MessageID, "tracks", len(entries), "kib", (n+1023)>>10)
+	return entries, nil
+}
+
+func (w *Worker) extractWhole(ctx context.Context, f media.File, info jellyfin.SubtitleInfo) ([]Entry, error) {
 	dir, err := os.MkdirTemp("", "jftg-extract-*")
 	if err != nil {
 		return nil, err
@@ -329,17 +372,6 @@ func (w *Worker) extract(ctx context.Context, f media.File, info jellyfin.Subtit
 	tracks := make([]subtitles.ExtractTrack, 0, len(info.Extractable))
 	for _, s := range info.Extractable {
 		tracks = append(tracks, subtitles.ExtractTrack{Position: s.Position, Codec: s.Codec, Ext: s.Ext()})
-	}
-	if w.Open != nil && f.Size > 0 {
-		got, n, err := w.extractSparse(ctx, f, info)
-		if err == nil {
-			w.Log.Info("subtitles taken from the container index", "message", f.MessageID, "tracks", len(got), "kib", (n+1023)>>10)
-			return got, nil
-		}
-		if !errors.Is(err, subtitles.ErrSparseUnsupported) {
-			return nil, err
-		}
-		w.Log.Info("container has no subtitle index, reading the whole file", "message", f.MessageID)
 	}
 	if err := w.Extractor.ExtractTracks(ctx, w.StreamURL(f.MessageID), tracks, dir); err != nil {
 		return nil, err

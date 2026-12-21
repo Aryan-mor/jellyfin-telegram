@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -39,5 +40,38 @@ func TestSwitchSubtitleLanguage(t *testing.T) {
 	}
 	if changed, err := c.SwitchSubtitleLanguage(ctx, "de"); err != nil || !changed || outcome() != "" {
 		t.Fatalf("changed: %v, %v, %q", changed, err, outcome())
+	}
+}
+
+func TestExtractPendingStartsWithTheNewestPost(t *testing.T) {
+	ctx := context.Background()
+	c, err := Open(filepath.Join(t.TempDir(), "c.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for id := 1; id <= 4; id++ {
+		f := media.File{MessageID: id, DocID: int64(id * 10), RelPath: "Movies/" + string(rune('a'+id)), Date: time.Unix(1, 0)}
+		if err := c.Put(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.MarkProbed(ctx, id, time.Unix(2, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A file sent to a bot by hand still comes before everything else.
+	if err := c.KeepDoc(ctx, 20); err != nil {
+		t.Fatal(err)
+	}
+	files, err := c.ExtractPending(ctx, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []int
+	for _, f := range files {
+		got = append(got, f.MessageID)
+	}
+	if want := []int{2, 4, 3, 1}; !slices.Equal(got, want) {
+		t.Fatalf("order = %v, want %v", got, want)
 	}
 }

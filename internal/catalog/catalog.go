@@ -60,6 +60,10 @@ const selectFiles = `SELECT ` + columns + `, EXISTS(SELECT 1 FROM kept_docs k WH
 // workOrder is the order background work is done in: files a person sent by hand come first.
 const workOrder = ` ORDER BY kept DESC, message_id`
 
+// newestOrder is workOrder with the newest post first. Subtitles take long enough to build a queue,
+// and a film that was just added must not wait behind all of it.
+const newestOrder = ` ORDER BY kept DESC, message_id DESC`
+
 // Catalog wraps the database.
 type Catalog struct{ db *sql.DB }
 
@@ -209,10 +213,10 @@ func (c *Catalog) Pending(ctx context.Context) ([]media.File, error) {
 }
 
 // ExtractPending returns probed files whose embedded subtitles still need handling, leaving out
-// files that failed too many times.
+// files that failed too many times. The newest post comes first.
 func (c *Catalog) ExtractPending(ctx context.Context, maxTries int) ([]media.File, error) {
 	return c.query(ctx, selectFiles+`
-		WHERE probed_at>0 AND extract_state='' AND extract_tries<? AND rel_path NOT LIKE 'Music/%'`+workOrder, maxTries)
+		WHERE probed_at>0 AND extract_state='' AND extract_tries<? AND rel_path NOT LIKE 'Music/%'`+newestOrder, maxTries)
 }
 
 // ExtractDone returns files whose subtitles are kept in the channel.

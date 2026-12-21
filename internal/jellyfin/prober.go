@@ -163,6 +163,15 @@ func (p *Prober) Meta(ctx context.Context, f media.File, it Item, userID string)
 	return p.meta(ctx, f, it, userID)
 }
 
+// SubtitleStreams lists the embedded tracks of a file. Jellyfin reads the file to answer, so the
+// call runs in a probe window. Outside one, the read looks like somebody watching: background work
+// then pauses, and the playback bots are kept aside, for a check nobody is waiting for.
+func (p *Prober) SubtitleStreams(ctx context.Context, f media.File, sourceID, userID string) (SubtitleInfo, error) {
+	end := p.window.BeginProbe(f.MessageID)
+	defer end()
+	return p.client.SubtitleStreams(ctx, sourceID, userID)
+}
+
 // Located ties a file to its place in Jellyfin.
 type Located struct {
 	SourceID string

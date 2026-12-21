@@ -55,6 +55,8 @@ const (
 	reparseAtKey = "inbox.reparse_episode_at"
 	// claimFor is how long a claim is held before another installation may take the file.
 	claimFor = 2 * time.Hour
+	// claimSettle is how long Claim waits before it reads its own claim back.
+	claimSettle = 4 * time.Second
 )
 
 // transient marks an error that says nothing about the file: Telegram or Jellyfin did not answer.
@@ -111,6 +113,8 @@ type Service struct {
 	Sizes func() indexqual.Set
 	// Blocks measures a file whose name and message do not say its size.
 	Blocks indexqual.BlockReader
+	// Settle overrides claimSettle. Zero keeps the default.
+	Settle time.Duration
 	// Subtitles is true when this installation prepares subtitles. A post then starts as
 	// "subtitles" and becomes "ready" when that is done. Otherwise it is ready at once.
 	Subtitles bool
@@ -704,17 +708,38 @@ func (s *Service) fresh(ctx context.Context, id int) (*media.File, error) {
 }
 
 // Claim reports whether this installation should prepare the subtitles of a signed post. It
-// writes the claim in the post's caption, under the status line.
+// writes the claim in the post's caption, under the status line, and reads it back after a short
+// wait. Winning or losing in the same call means one file is claimed at a time. A claim written for
+// every waiting file would lapse long before most of them had their turn.
 func (s *Service) Claim(ctx context.Context, f media.File) (bool, error) {
+	won, claimed, err := s.tryClaim(ctx, f)
+	if err != nil || won || !claimed {
+		return won, err
+	}
+	settle := s.Settle
+	if settle <= 0 {
+		settle = claimSettle
+	}
+	select {
+	case <-time.After(settle):
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	won, _, err = s.tryClaim(ctx, f)
+	return won, err
+}
+
+// tryClaim reads the post and takes it when it is free. claimed is true when this call wrote the
+// claim, which does not win yet.
+func (s *Service) tryClaim(ctx context.Context, f media.File) (won, claimed bool, err error) {
 	cur, err := s.fresh(ctx, f.MessageID)
 	if err != nil || cur == nil {
-		return false, err
+		return false, false, err
 	}
 	if h, _ := sign.SplitHeader(cur.Caption); h.Status == sign.StatusReady {
-		return true, nil // finished already, nobody else needs the file
+		return true, false, nil // finished already, nobody else needs the file
 	}
-	won, _, err := s.take(ctx, cur, "subs")
-	return won, err
+	return s.take(ctx, cur, "subs")
 }
 
 // Resign marks a signed post ready: the subtitles are done. The machine line is signed again with

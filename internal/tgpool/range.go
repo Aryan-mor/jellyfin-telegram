@@ -78,9 +78,6 @@ func (f *rangeFile) ReadAt(p []byte, off int64) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	if err := f.p.waitQuiet(f.ctx); err != nil {
-		return 0, err
-	}
 	if off < 0 {
 		return 0, io.ErrUnexpectedEOF
 	}
@@ -106,6 +103,10 @@ func (f *rangeFile) fill(off, n int64) error {
 	for _, sp := range preciseSpans(off, n, f.size) {
 		if f.cached(sp.Offset, sp.Limit) {
 			continue
+		}
+		// Only a real fetch steps aside for playback. Pages already here cost Telegram nothing.
+		if err := f.p.waitQuiet(f.ctx); err != nil {
+			return err
 		}
 		buf := make([]byte, sp.Limit)
 		got, err := f.p.readPrecise(f.ctx, f.messageID, f.docID, sp.Offset, buf)

@@ -1364,44 +1364,51 @@ func archiveLoop(ctx context.Context, cfg config.Config, cat *catalog.Catalog, p
 	if cfg.SignedLibrary {
 		w.Forum = lazyForum{hub}
 	}
-	verify := time.NewTicker(reconcileEvery)
-	defer verify.Stop()
-	idle := time.NewTicker(archiveIdle)
-	defer idle.Stop()
-	runVerify := func() {
-		if hold.Stopped() {
-			return
-		}
-		work, stop := hold.Begin(ctx)
-		defer stop()
-		if err := w.Verify(work); err != nil && ctx.Err() == nil && work.Err() == nil {
-			log.Warn("subtitle cache check failed", "err", err)
-		}
-	}
 	if hold.Wait(ctx) != nil {
 		return
 	}
-	runVerify()
-	for {
-		if !hold.Stopped() {
-			work, stop := hold.Begin(ctx)
+	drain := func(step func(context.Context) (bool, error)) func(context.Context) {
+		return func(work context.Context) {
 			for {
-				did, err := w.RunOnce(work)
-				if err != nil && ctx.Err() == nil && work.Err() == nil {
+				did, err := step(work)
+				if err != nil && work.Err() == nil {
 					log.Warn("subtitle archive step failed", "err", err)
 				}
 				if !did || err != nil || work.Err() != nil {
-					break
+					return
 				}
 			}
+		}
+	}
+	verify := func(work context.Context) {
+		if err := w.Verify(work); err != nil && work.Err() == nil {
+			log.Warn("subtitle cache check failed", "err", err)
+		}
+	}
+	// Each job has its own loop. The hourly check walks every finished file, and one read of a whole
+	// video lasts most of an hour. Neither may keep a new film waiting.
+	var jobs sync.WaitGroup
+	jobs.Go(func() { repeatWork(ctx, archiveIdle, drain(w.RunOnce)) })
+	jobs.Go(func() { repeatWork(ctx, archiveIdle, drain(w.RunWhole)) })
+	jobs.Go(func() { repeatWork(ctx, reconcileEvery, verify) })
+	jobs.Wait()
+}
+
+// repeatWork runs a job at once and then at every interval, until ctx ends. It does nothing while
+// automatic work is paused, and starts again as soon as that is over.
+func repeatWork(ctx context.Context, every time.Duration, job func(context.Context)) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		if !hold.Stopped() {
+			work, stop := hold.Begin(ctx)
+			job(work)
 			stop()
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-verify.C:
-			runVerify()
-		case <-idle.C:
+		case <-tick.C:
 		case <-hold.Changed():
 		}
 	}

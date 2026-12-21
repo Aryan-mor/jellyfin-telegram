@@ -152,7 +152,7 @@ func newInstall(t *testing.T, w *world, bot int64, key *sign.Key) *Service {
 	tg := &client{w: w, bot: bot}
 	svc := &Service{
 		Cat: cat, TG: tg, Key: key, Trust: trust,
-		Bots: []int64{bot}, Window: 100, Now: w.now,
+		Bots: []int64{bot}, Window: 100, Now: w.now, Settle: time.Nanosecond,
 		Identify: func(context.Context, string, bool) (int, string, bool, error) {
 			return 603, "tt0133093", true, nil
 		},
@@ -622,8 +622,8 @@ func TestSubtitlesStatusAndClaim(t *testing.T) {
 	file := *all[0].File
 
 	won, err := a.Claim(ctx, file)
-	if err != nil || won {
-		t.Fatalf("the first call should only write the claim: %v %v", won, err)
+	if err != nil || !won {
+		t.Fatalf("a free post was not claimed in one call: %v %v", won, err)
 	}
 	if h, _ := sign.SplitHeader(caption(w, id)); h.Claim == nil || h.Claim.Op != "subs" || h.Status != sign.StatusSubtitles {
 		t.Fatalf("no subtitle claim under the status line: %q", caption(w, id))
@@ -901,7 +901,7 @@ func TestClaimShrinksAPackedCaption(t *testing.T) {
 	msg.Text = packed
 	w.put(msg)
 	won, err := svc.Claim(context.Background(), *msg.File)
-	if err != nil || won {
+	if err != nil || !won {
 		t.Fatalf("claim: won=%v err=%v", won, err)
 	}
 	got := caption(w, 80)

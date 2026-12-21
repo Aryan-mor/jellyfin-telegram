@@ -93,6 +93,7 @@ func (t Tools) Inspect(ctx context.Context, url string) (Inspection, error) {
 	ctx, cancel := context.WithTimeout(ctx, toolTimeout)
 	defer cancel()
 	out, err := proc.Command(ctx, t.FFprobe, "-v", "error", "-print_format", "json", "-show_streams", "-show_format",
+		"-headers", BackgroundHeader+": "+shortRead+"\r\n",
 		"-probesize", "32000000", "-analyzeduration", "10000000", url).Output()
 	if err != nil {
 		// The error text can hold the URL with its token, so only the kind is reported.
@@ -208,6 +209,7 @@ func saveSample(ctx context.Context, url string) (string, error) {
 		return "", errors.New("bad stream url")
 	}
 	req.Header.Set("Range", fmt.Sprintf("bytes=0-%d", sampleBytes-1))
+	req.Header.Set(BackgroundHeader, shortRead)
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return "", errors.New("cannot read sample")

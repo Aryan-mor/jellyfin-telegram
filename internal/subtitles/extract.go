@@ -16,6 +16,10 @@ import (
 // it while anything is playing.
 const BackgroundHeader = "X-Jftg-Background"
 
+// shortRead is the BackgroundHeader value of a short automatic read. The gateway does not slow it,
+// and does not take it for somebody watching.
+const shortRead = "short"
+
 // ExtractTrack is one track to save.
 type ExtractTrack struct {
 	Position int // the stream's place in the file, as ffmpeg numbers it

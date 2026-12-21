@@ -406,14 +406,14 @@ func TestBackgroundPacerPausesWhileBusyWithoutEarningCredit(t *testing.T) {
 
 func TestBackgroundRequestsAreLimitedAndDoNotHoldEachOther(t *testing.T) {
 	b := setup(t, 2*media.BlockSize, 0)
-	req := func(background bool) {
+	req := func(mode string) {
 		r, err := http.NewRequest(http.MethodGet, b.url, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		r.Header.Set("Range", "bytes=0-100")
-		if background {
-			r.Header.Set(BackgroundHeader, "1")
+		if mode != "" {
+			r.Header.Set(BackgroundHeader, mode)
 		}
 		res, err := http.DefaultClient.Do(r)
 		if err != nil {
@@ -425,11 +425,13 @@ func TestBackgroundRequestsAreLimitedAndDoNotHoldEachOther(t *testing.T) {
 	if b.engine.busy() {
 		t.Fatal("busy before any read")
 	}
-	req(true)
-	if b.engine.busy() {
-		t.Error("background work marked the engine busy")
+	for _, mode := range []string{"1", ShortRead} {
+		req(mode)
+		if b.engine.busy() {
+			t.Errorf("background work %q marked the engine busy", mode)
+		}
 	}
-	req(false)
+	req("")
 	if !b.engine.busy() {
 		t.Error("a player read did not mark the engine busy")
 	}

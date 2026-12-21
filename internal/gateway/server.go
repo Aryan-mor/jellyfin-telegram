@@ -38,6 +38,10 @@ type Options struct {
 // extraction sends.
 const BackgroundHeader = "X-Jftg-Background"
 
+// ShortRead is the BackgroundHeader value of a short automatic read, such as listing the tracks of
+// a new file. It keeps its speed, but it does not count as somebody watching.
+const ShortRead = "short"
+
 // Handler returns the gateway routes. Request paths hold the secret token, so nothing
 // here logs a path.
 func Handler(e *Engine, files FileLookup, o Options, log *slog.Logger) http.Handler {
@@ -116,8 +120,10 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("ETag", fmt.Sprintf(`"%d-%d"`, file.DocID, file.Size))
 	reader := newReader(r.Context(), s.engine, file, s.opts.Readahead)
-	reader.background = r.Header.Get(BackgroundHeader) != "" && s.opts.BackgroundBytesPerSecond > 0
-	if reader.background {
+	mode := r.Header.Get(BackgroundHeader)
+	paced := mode != "" && mode != ShortRead && s.opts.BackgroundBytesPerSecond > 0
+	reader.background = paced || mode == ShortRead
+	if paced {
 		reader.pacer = newBackgroundPacer(s.opts.BackgroundBytesPerSecond, s.engine.busy)
 	} else {
 		reader.pacer = s.engine.limit(r, file)

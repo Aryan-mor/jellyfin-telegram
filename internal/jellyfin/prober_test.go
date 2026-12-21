@@ -410,3 +410,30 @@ func TestSubtitleLookupUsesTheChannelNameNotTheTranslatedTitle(t *testing.T) {
 		t.Errorf("with no usable name: title %q, year %d", m.Title, m.Year)
 	}
 }
+
+// openWindow records whether a probe window is open.
+type openWindow struct{ open atomic.Bool }
+
+func (w *openWindow) BeginProbe(int) func() int {
+	w.open.Store(true)
+	return func() int { w.open.Store(false); return 0 }
+}
+
+// Jellyfin reads the file to list its tracks. Outside a probe window that read counts as somebody
+// watching, and all background work pauses for it.
+func TestSubtitleStreamsAsksInsideAProbeWindow(t *testing.T) {
+	win := &openWindow{}
+	var asked, inside atomic.Bool
+	srv := &fakeServer{onProbe: func(string) { asked.Store(true); inside.Store(win.open.Load()) }}
+	p, _ := setupProber(t, srv)
+	p.window = win
+	if _, err := p.SubtitleStreams(context.Background(), media.File{MessageID: 1}, "item", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if !asked.Load() || !inside.Load() {
+		t.Fatalf("asked %v, inside a window %v", asked.Load(), inside.Load())
+	}
+	if win.open.Load() {
+		t.Fatal("the window stayed open")
+	}
+}
