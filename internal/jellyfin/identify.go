@@ -48,6 +48,26 @@ func (i Identifier) SeriesMeta(ctx context.Context, title string) (tmdb int, imd
 	return pickMeta(title, results)
 }
 
+// ByTMDB returns the title behind a TMDB id. ok is false when no film, or no series, has that id.
+func (i Identifier) ByTMDB(ctx context.Context, tmdb int, series bool) (name string, year int, ok bool, err error) {
+	kind := "Movie"
+	if series {
+		kind = "Series"
+	}
+	id := strconv.Itoa(tmdb)
+	results, err := i.Client.remoteSearch(ctx, kind, map[string]any{"ProviderIds": map[string]string{"Tmdb": id}})
+	if err != nil {
+		return "", 0, false, err
+	}
+	for _, r := range results {
+		// Other providers are asked too, and may answer with something else.
+		if r.ProviderIDs["Tmdb"] == id && r.Name != "" {
+			return r.Name, r.Year, true, nil
+		}
+	}
+	return "", 0, false, nil
+}
+
 func pickTMDB(title string, results []SearchResult) (int, bool, error) {
 	id, _, ok, err := pickMeta(title, results)
 	return id, ok, err

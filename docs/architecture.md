@@ -16,16 +16,30 @@
 | `internal/lang` | Language codes, names, scripts, encodings and text detection for any language |
 | `internal/managed` | Downloads a pinned Jellyfin build, runs it on loopback, completes its first-run wizard |
 | `internal/seerr` | Downloads a pinned Seerr bundle (Seerr and the Node it needs, built in the `seerr-bundles` repository), runs it as a child process and finishes its setup with that Jellyfin as the media server. No Docker |
-| `internal/front` | One port for streams, the setup page, the panel, Seerr under `/seerr/`, and a reverse proxy to Jellyfin |
-| `internal/setup` | Browser wizard that writes `.env` after checking the bots against the channel |
-| `internal/panel` | Settings pages: channel, mirrors, bots, sources, local files, downloads |
-| `internal/webui` | Embedded built panel and setup pages. Scripts and CSS are served at `/ui/` |
-| `web/` | Vite and React source for those pages. `pnpm build` writes `internal/webui/dist`, which is committed so a Go build needs no Node |
+| `internal/front` | One port for streams, the settings API, Seerr under `/seerr/`, and a reverse proxy to Jellyfin |
+| `internal/setup` | API of the first setup. It writes `.env` after checking the bots against the channel |
+| `internal/panel` | API of the settings: channel, mirrors, bots, sources, local files, downloads |
+| `internal/access` | The code that lets the desktop app in, and the page a browser sees at `/panel` |
+| `internal/botinbox` | The private chat with a bot: a person sends a video and its TMDB id, and it is added ahead of the queue |
+| `desktop/` | The Electron and React app for the setup and the settings |
 | `internal/tguser` | User-account sessions that post a finished download into the channel. Separate from the bot pool |
 | `internal/autoupload` | Uploads the local files a person chose, one file per session, and reads each back with a bot |
-| `internal/downloads` | Panel switch. A failure here is logged and does not stop playback |
 | `internal/tgsource` | Walks other Telegram channels with a signed-in account and forwards films and series into the library channel server side. Progress and what was copied live in the catalog |
 | `internal/newsfeed` | Watches a separate list of channels that post bot links, asks telegram-file-resolver to open each link, and forwards a video that passes the copy rules |
+
+## The desktop app
+
+The service runs by itself and starts at logon. The app is only a window to it, so closing or removing
+the app changes nothing for people who are watching.
+
+- `desktop/src/main` finds the service. On this computer it asks `/panel/session` for the code, which the
+  service gives only to a local program. For a service on another computer the person types the address
+  and the code. The main process keeps the code; the window never sees it.
+- `desktop/src/renderer` is the window. It asks the main process to call `/panel/...` and `/setup/...`,
+  and checks every answer before using it. It cannot reach the network itself.
+- `desktop/scripts/mock` is a made-up service for development.
+
+The app and the service are released together with the same version.
 
 ## Reading a video
 

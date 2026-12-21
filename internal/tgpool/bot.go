@@ -82,6 +82,7 @@ func New(o Options) (*Pool, error) {
 			channelID:   o.ChannelID,
 			sessionPath: filepath.Join(o.SessionDir, strconv.FormatInt(id, 10)+".json"),
 			locations:   map[int]location{},
+			inbox:       newInbox(id, o.SessionDir),
 			settledCh:   make(chan struct{}),
 			log:         o.Log.With("bot", id),
 		}
@@ -120,6 +121,8 @@ type bot struct {
 	channelID   int64
 	sessionPath string
 	log         *slog.Logger
+	// inbox reads what people write to the bot in private.
+	inbox *inbox
 
 	mu          sync.RWMutex
 	api         *tg.Client
@@ -172,7 +175,7 @@ func (b *bot) run(ctx context.Context) {
 
 func (b *bot) connect(ctx context.Context) error {
 	client := telegram.NewClient(b.apiID, b.apiHash, telegram.Options{
-		NoUpdates:      true,
+		UpdateHandler:  b,
 		SessionStorage: &session.FileStorage{Path: b.sessionPath},
 	})
 	return client.Run(ctx, func(ctx context.Context) error {
@@ -210,6 +213,7 @@ func (b *bot) connect(ctx context.Context) error {
 		b.mu.Unlock()
 		b.settledOnce.Do(func() { close(b.settledCh) })
 		b.log.Info("bot connected", "username", self.Username)
+		go b.catchUp(ctx, 0)
 		<-ctx.Done()
 		return ctx.Err()
 	})
@@ -1039,9 +1043,8 @@ func (b *bot) react(ctx context.Context, messageID int, emoji string) error {
 }
 
 // repostDocument copies a document already in this channel as a new post, with a new caption.
-// Telegram keeps the same document id.
 func (b *bot) repostDocument(ctx context.Context, sourceID int, caption string) (int, error) {
-	peer, channel, api, err := b.peer()
+	_, channel, api, err := b.peer()
 	if err != nil {
 		return 0, err
 	}
@@ -1064,6 +1067,15 @@ func (b *bot) repostDocument(ctx context.Context, sourceID int, caption string) 
 	}
 	if doc == nil {
 		return 0, fmt.Errorf("%w: message %d", ErrMessageGone, sourceID)
+	}
+	return b.postDocument(ctx, doc, caption)
+}
+
+// postDocument posts a document this bot has just read. Telegram keeps the same document id.
+func (b *bot) postDocument(ctx context.Context, doc *tg.Document, caption string) (int, error) {
+	peer, _, api, err := b.peer()
+	if err != nil {
+		return 0, err
 	}
 	id, err := randomID()
 	if err != nil {

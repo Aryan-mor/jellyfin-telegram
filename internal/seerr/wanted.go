@@ -2,6 +2,8 @@ package seerr
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,7 +26,7 @@ func OpenTitles(ctx context.Context, base, key, root string) ([]OpenTitle, error
 		return nil, err
 	}
 	var out []OpenTitle
-	for k := range set {
+	for _, k := range slices.Sorted(maps.Keys(set)) {
 		if len(k) < 2 {
 			continue
 		}

@@ -169,7 +169,7 @@ func scanUpload(s scanner) (Upload, error) {
 
 // FindFile returns a channel file with this name and size, used to avoid posting it twice.
 func (c *Catalog) FindFile(ctx context.Context, name string, size int64) (media.File, bool, error) {
-	row := c.db.QueryRowContext(ctx, `SELECT `+columns+` FROM files WHERE file_name=? AND size=? ORDER BY message_id LIMIT 1`, name, size)
+	row := c.db.QueryRowContext(ctx, selectFiles+` WHERE file_name=? AND size=? ORDER BY message_id LIMIT 1`, name, size)
 	f, err := scan(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return f, false, nil

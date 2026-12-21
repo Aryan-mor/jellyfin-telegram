@@ -21,6 +21,8 @@ type File struct {
 	Caption  string
 	Date     time.Time
 	HasThumb bool
+	// Kept is a file a person sent to a bot by hand. No size or country choice removes it.
+	Kept bool
 
 	// RelPath is the .strm location inside the library, using forward slashes.
 	RelPath string

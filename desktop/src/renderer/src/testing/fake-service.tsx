@@ -1,0 +1,44 @@
+import type { DesktopApi, ServiceRequest } from "@shared/desktop-api";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { vi } from "vitest";
+
+type Answer = (body: unknown) => { status?: number; body: unknown };
+
+const notUsed = () => Promise.reject(new Error("This test does not expect it."));
+
+/** Puts a made-up service behind the window, and remembers what was asked of it. */
+export const fakeService = (answers: Record<string, Answer>) => {
+  const asked: ServiceRequest[] = [];
+  const desktop: DesktopApi = {
+    connection: () =>
+      Promise.resolve({ kind: "running", address: "http://test", local: true, version: "1.0.0" }),
+    request: (wanted) => {
+      asked.push(wanted);
+      const [path = ""] = wanted.path.split("?");
+      const answer = answers[`${wanted.method} ${path}`]?.(wanted.body);
+      return Promise.resolve({ status: answer?.status ?? 200, body: answer?.body ?? {} });
+    },
+    useRemote: notUsed,
+    useLocal: notUsed,
+    startService: notUsed,
+    installService: notUsed,
+    copyCode: notUsed,
+    pickFolder: notUsed,
+    openLink: notUsed,
+    openOnService: notUsed,
+    info: () => Promise.resolve({ version: "1.0.0", isLinux: false }),
+  };
+  vi.stubGlobal("desktop", desktop);
+  return {
+    asked,
+    /** The bodies sent to one path, in order. */
+    sentTo: (path: string) =>
+      asked.filter((one) => one.method === "POST" && one.path === path).map(({ body }) => body),
+  };
+};
+
+export const renderWithQueries = (screen: ReactElement) => {
+  render(<QueryClientProvider client={new QueryClient()}>{screen}</QueryClientProvider>);
+};

@@ -33,30 +33,25 @@ jobs:
       - name: go test
         run: go test ./...
 
-  ui:
-    name: panel ui
+  desktop:
+    name: desktop app
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
         with:
-          version: 10
+          package_json_file: desktop/package.json
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
+          cache-dependency-path: desktop/pnpm-lock.yaml
       - name: install
-        working-directory: web
+        working-directory: desktop
         run: pnpm install --frozen-lockfile
+      - name: lint, types, format and tests
+        working-directory: desktop
+        run: pnpm check
       - name: build
-        working-directory: web
+        working-directory: desktop
         run: pnpm build
-      - name: dist is committed
-        run: |
-          if ! git diff --quiet -- internal/webui/dist || [ -n "$(git status --porcelain -- internal/webui/dist)" ]; then
-            echo "internal/webui/dist does not match this commit."
-            echo "Committing from this repo rebuilds the panel and adds that folder to the commit."
-            git diff --stat -- internal/webui/dist
-            exit 1
-          fi

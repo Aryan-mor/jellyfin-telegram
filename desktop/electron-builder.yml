@@ -1,0 +1,30 @@
+appId: io.github.aryan-mor.jellyfin-telegram
+productName: Jellyfin Telegram
+copyright: Aryan Moradi
+directories:
+  output: dist
+# Everything the app uses is bundled into out/, so no node_modules are packed.
+files:
+  - out/**
+  - package.json
+extraResources:
+  - from: THIRD-PARTY-NOTICES.md
+    to: THIRD-PARTY-NOTICES.md
+electronLanguages:
+  - en-US
+  - de
+  - fa
+  - tr
+# The service program is jellyfin-telegram.exe, and its scripts stop every process with that name.
+win:
+  executableName: jellyfin-telegram-desktop
+  target: nsis
+nsis:
+  oneClick: true
+  perMachine: false
+  artifactName: jellyfin-telegram-desktop-windows-${arch}.${ext}
+linux:
+  executableName: jellyfin-telegram-desktop
+  target: AppImage
+  category: AudioVideo
+  artifactName: jellyfin-telegram-desktop-linux-${arch}.${ext}

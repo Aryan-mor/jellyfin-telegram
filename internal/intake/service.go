@@ -28,6 +28,7 @@ import (
 	"github.com/Aryan-mor/jellyfin-telegram/internal/fileid"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/hold"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/idscan"
+	"github.com/Aryan-mor/jellyfin-telegram/internal/indexqual"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/media"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/naming"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/sign"
@@ -105,6 +106,11 @@ type Service struct {
 	// Fingerprint reads the first and last blocks of the file for its content hashes. Nil leaves
 	// them out of the line.
 	Fingerprint func(ctx context.Context, f media.File) (fileid.Sample, error)
+	// Sizes is the picture sizes the library keeps. A file outside them is never posted again. Nil
+	// keeps every size.
+	Sizes func() indexqual.Set
+	// Blocks measures a file whose name and message do not say its size.
+	Blocks indexqual.BlockReader
 	// Subtitles is true when this installation prepares subtitles. A post then starts as
 	// "subtitles" and becomes "ready" when that is done. Otherwise it is ready at once.
 	Subtitles bool
@@ -118,6 +124,8 @@ type Service struct {
 
 	mu    sync.Mutex
 	tries map[int]int
+	// held is the documents that are being published by hand right now.
+	held map[int64]bool
 }
 
 // Run walks the inbox until ctx ends.
@@ -166,6 +174,9 @@ func (s *Service) Pass(ctx context.Context) error {
 		return err
 	}
 	if err := s.reconsider(ctx); err != nil {
+		return err
+	}
+	if err := s.sift(ctx); err != nil {
 		return err
 	}
 	open, err := s.Cat.OpenInbox(ctx)
@@ -302,7 +313,13 @@ func (s *Service) observe(ctx context.Context, m media.Message) error {
 	if state != "" {
 		return nil
 	}
-	return s.Cat.SetInbox(ctx, m.ID, "open", 0, m.File.DocID)
+	next := "open"
+	if wrong, err := s.wrongSize(ctx, m.File); err != nil {
+		return err
+	} else if wrong {
+		next = stateSkipped
+	}
+	return s.Cat.SetInbox(ctx, m.ID, next, 0, m.File.DocID)
 }
 
 func (s *Service) allow(ctx context.Context, f media.File) (bool, error) {
@@ -323,6 +340,9 @@ func (s *Service) one(ctx context.Context, id int) (did bool, err error) {
 		return false, s.Cat.SetInbox(ctx, id, "gone", 0, 0)
 	}
 	file := msgs[0].File
+	if s.isHeld(file.DocID) {
+		return false, nil
+	}
 	if !isRaw(file) {
 		// Another installation finished it, or it is a signed post now.
 		h, _ := sign.SplitHeader(file.Caption)
@@ -345,6 +365,12 @@ func (s *Service) one(ctx context.Context, id int) (did bool, err error) {
 		s.markSource(ctx, id, sign.StatusIndexed, "")
 		return true, s.finishOriginal(ctx, id, 0, "duplicate")
 	}
+	// A file this installation already holds was checked before it was claimed.
+	if mine, _ := s.claimOn(file, "review"); !mine {
+		if skip, measured, err := s.skipSize(ctx, file); err != nil || skip {
+			return measured, err
+		}
+	}
 	won, claimed, err := s.take(ctx, file, "review")
 	if err != nil || !won {
 		return claimed, err
@@ -356,19 +382,12 @@ func (s *Service) one(ctx context.Context, id int) (did bool, err error) {
 	if !ok {
 		return true, s.reject(ctx, file, "unidentified")
 	}
-	meta.DocID = file.DocID
-	meta.Size = file.Size
-	meta.Subs = "no"
-	status := sign.StatusReady
-	if s.Subtitles {
-		status = sign.StatusSubtitles
-	}
-	meta.Status = status
+	meta = s.stamp(file, meta)
 	readyID, err := s.TG.Repost(ctx, 0, id, s.caption(ctx, file, meta))
 	if err != nil {
 		return true, err
 	}
-	s.log().Info("published", "inbox", id, "ready", readyID, "tmdb", meta.TMDB, "status", status)
+	s.log().Info("published", "inbox", id, "ready", readyID, "tmdb", meta.TMDB, "status", meta.Status)
 	s.markSource(ctx, id, sign.StatusIndexed, "")
 	return true, s.finishOriginal(ctx, id, readyID, "ready")
 }
@@ -591,12 +610,22 @@ func (s *Service) take(ctx context.Context, f *media.File, op string) (won, clai
 	if op == "subs" {
 		status = sign.StatusSubtitles
 	}
-	line := s.Key.SignClaim(op, f.MessageID, int(claimFor/time.Second))
-	caption := s.claimCaption(status, line, f)
+	caption := s.claimCaption(status, s.claimLine(op, f), f)
 	if err := s.write(ctx, f.MessageID, f.Caption, caption); err != nil {
 		return false, false, err
 	}
 	return false, true, nil
+}
+
+// claimLine signs a claim that differs from the one already on the post. A claim holds no time of
+// its own: it counts from the caption's edit date. Writing the same line again edits nothing, so
+// the claim would stay expired and the file would block the queue for ever.
+func (s *Service) claimLine(op string, f *media.File) string {
+	ttl := int(claimFor / time.Second)
+	if h, _ := sign.SplitHeader(f.Caption); h.Claim != nil && h.Claim.TTL == ttl {
+		ttl++
+	}
+	return s.Key.SignClaim(op, f.MessageID, ttl)
 }
 
 // claimCaption puts a claim on a post and keeps the result inside Telegram's caption limit.

@@ -54,6 +54,12 @@ var migrations = []struct{ column, ddl string }{
 
 const columns = `message_id, channel_id, doc_id, size, mime, file_name, caption, date_unix, has_thumb, rel_path, probed_at, duration_sec, subtitle_outcome, extract_state, width, height`
 
+// selectFiles reads whole rows for scan. The last column tells whether the document is kept.
+const selectFiles = `SELECT ` + columns + `, EXISTS(SELECT 1 FROM kept_docs k WHERE k.doc_id=files.doc_id) AS kept FROM files`
+
+// workOrder is the order background work is done in: files a person sent by hand come first.
+const workOrder = ` ORDER BY kept DESC, message_id`
+
 // Catalog wraps the database.
 type Catalog struct{ db *sql.DB }
 
@@ -111,6 +117,10 @@ func Open(path string) (*Catalog, error) {
 	if _, err := db.Exec(forumSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("apply forum schema: %w", err)
+	}
+	if _, err := db.Exec(keptSchema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("apply kept schema: %w", err)
 	}
 	return &Catalog{db: db}, nil
 }
@@ -175,7 +185,7 @@ func (c *Catalog) Put(ctx context.Context, f media.File) error {
 
 // Get returns one file.
 func (c *Catalog) Get(ctx context.Context, messageID int) (media.File, error) {
-	row := c.db.QueryRowContext(ctx, `SELECT `+columns+` FROM files WHERE message_id=?`, messageID)
+	row := c.db.QueryRowContext(ctx, selectFiles+` WHERE message_id=?`, messageID)
 	f, err := scan(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return media.File{}, ErrNotFound
@@ -185,29 +195,29 @@ func (c *Catalog) Get(ctx context.Context, messageID int) (media.File, error) {
 
 // All returns every file ordered by message id.
 func (c *Catalog) All(ctx context.Context) ([]media.File, error) {
-	return c.query(ctx, `SELECT `+columns+` FROM files ORDER BY message_id`)
+	return c.query(ctx, selectFiles+` ORDER BY message_id`)
 }
 
 // Unprobed returns files Jellyfin has not probed yet.
 func (c *Catalog) Unprobed(ctx context.Context) ([]media.File, error) {
-	return c.query(ctx, `SELECT `+columns+` FROM files WHERE probed_at=0 AND rel_path NOT LIKE 'Music/%' ORDER BY message_id`)
+	return c.query(ctx, selectFiles+` WHERE probed_at=0 AND rel_path NOT LIKE 'Music/%'`+workOrder)
 }
 
 // Pending returns files that still need a probe or a subtitle check.
 func (c *Catalog) Pending(ctx context.Context) ([]media.File, error) {
-	return c.query(ctx, `SELECT `+columns+` FROM files WHERE (probed_at=0 OR subtitle_outcome='') AND rel_path NOT LIKE 'Music/%' ORDER BY message_id`)
+	return c.query(ctx, selectFiles+` WHERE (probed_at=0 OR subtitle_outcome='') AND rel_path NOT LIKE 'Music/%'`+workOrder)
 }
 
 // ExtractPending returns probed files whose embedded subtitles still need handling, leaving out
 // files that failed too many times.
 func (c *Catalog) ExtractPending(ctx context.Context, maxTries int) ([]media.File, error) {
-	return c.query(ctx, `SELECT `+columns+` FROM files
-		WHERE probed_at>0 AND extract_state='' AND extract_tries<? AND rel_path NOT LIKE 'Music/%' ORDER BY message_id`, maxTries)
+	return c.query(ctx, selectFiles+`
+		WHERE probed_at>0 AND extract_state='' AND extract_tries<? AND rel_path NOT LIKE 'Music/%'`+workOrder, maxTries)
 }
 
 // ExtractDone returns files whose subtitles are kept in the channel.
 func (c *Catalog) ExtractDone(ctx context.Context) ([]media.File, error) {
-	return c.query(ctx, `SELECT `+columns+` FROM files WHERE extract_state='done' ORDER BY message_id`)
+	return c.query(ctx, selectFiles+` WHERE extract_state='done' ORDER BY message_id`)
 }
 
 // SetExtractState records how far the handling of embedded subtitles has come.
@@ -338,7 +348,7 @@ func scan(s scanner) (media.File, error) {
 	var date, probed int64
 	err := s.Scan(&f.MessageID, &f.ChannelID, &f.DocID, &f.Size, &f.MIME, &f.FileName, &f.Caption,
 		&date, &f.HasThumb, &f.RelPath, &probed, &f.DurationSeconds, &f.SubtitleOutcome, &f.ExtractState,
-		&f.Width, &f.Height)
+		&f.Width, &f.Height, &f.Kept)
 	if err != nil {
 		return f, err
 	}

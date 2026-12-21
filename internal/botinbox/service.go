@@ -1,0 +1,433 @@
+// Package botinbox lets a person send a video to one of the bots, name it by its TMDB id, and have
+// it in the library at once.
+//
+// The talk is short: a video, then an id. The bot asks only for what is missing, such as whether a
+// number is a film or a series, or which episode a file is.
+package botinbox
+
+import (
+	"context"
+	"log/slog"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Aryan-mor/jellyfin-telegram/internal/media"
+	"github.com/Aryan-mor/jellyfin-telegram/internal/naming"
+	"github.com/Aryan-mor/jellyfin-telegram/internal/tgpool"
+)
+
+const (
+	// backlog is how many messages and how many finished talks may wait.
+	backlog = 1000
+	// waitingLimit is how many unnamed videos one chat may hold. The oldest is dropped first, and
+	// can still be named by answering it.
+	waitingLimit   = 200
+	answerTimeout  = time.Minute
+	publishTimeout = 30 * time.Minute
+)
+
+// Bot talks to people in private chats.
+type Bot interface {
+	SendPrivate(ctx context.Context, botID, userID int64, replyTo int, text string, buttons []tgpool.Button) error
+	AnswerButton(ctx context.Context, botID, queryID int64) error
+	PrivateVideo(ctx context.Context, botID int64, messageID int) (*media.File, error)
+}
+
+// Titles finds the name of a TMDB id.
+type Titles interface {
+	ByTMDB(ctx context.Context, tmdb int, series bool) (name string, year int, ok bool, err error)
+}
+
+// Service answers the people that write to the bots.
+type Service struct {
+	Bot Bot
+	// Titles is nil when no Jellyfin is there to ask. Ids are then taken as they are.
+	Titles  Titles
+	Publish func(ctx context.Context, it Item) (file media.File, already bool, err error)
+	// Allowed tells who may use the bots. Anybody else gets no answer.
+	Allowed func(userID int64, username string) bool
+	Log     *slog.Logger
+
+	in   chan tgpool.Private
+	jobs chan job
+	// waiting is the videos that still miss something, oldest first. Only the talk loop uses it.
+	waiting map[chat][]*draft
+}
+
+type chat struct{ bot, user int64 }
+
+// draft is a video whose title is not settled yet.
+type draft struct {
+	messageID int
+	video     media.File
+	ref       naming.Ref
+}
+
+type job struct {
+	chat chat
+	item Item
+}
+
+// New returns a service. Receive takes messages, Run answers them.
+func New(s Service) *Service {
+	s.in = make(chan tgpool.Private, backlog)
+	s.jobs = make(chan job, backlog)
+	s.waiting = map[chat][]*draft{}
+	return &s
+}
+
+// Receive takes a message from a bot and returns at once.
+func (s *Service) Receive(m tgpool.Private) {
+	select {
+	case s.in <- m:
+	default:
+		s.Log.Warn("too many private messages, dropping one", "bot", m.BotID)
+	}
+}
+
+// Run answers people until ctx ends. Videos are published one at a time beside the talk, so a slow
+// file does not leave the next question without an answer.
+func (s *Service) Run(ctx context.Context) {
+	go s.work(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case m := <-s.in:
+			actx, cancel := context.WithTimeout(ctx, answerTimeout)
+			s.handle(actx, m)
+			cancel()
+		}
+	}
+}
+
+func (s *Service) work(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case j := <-s.jobs:
+			s.publish(ctx, j)
+		}
+	}
+}
+
+func (s *Service) publish(ctx context.Context, j job) {
+	pctx, cancel := context.WithTimeout(ctx, publishTimeout)
+	defer cancel()
+	file, already, err := s.Publish(pctx, j.item)
+	if ctx.Err() != nil {
+		return
+	}
+	text := addedText(j.item)
+	switch {
+	case err != nil:
+		s.Log.Warn("cannot add a video sent to a bot", "tmdb", j.item.Ref.TMDB, "err", err)
+		text = failedText(j.item, err)
+	case already:
+		text = alreadyText(j.item)
+	default:
+		s.Log.Info("added a video sent to a bot", "message", file.MessageID, "tmdb", j.item.Ref.TMDB, "path", file.RelPath)
+	}
+	s.say(ctx, j.chat, j.item.MessageID, text)
+}
+
+func (s *Service) handle(ctx context.Context, m tgpool.Private) {
+	if s.Allowed == nil || !s.Allowed(m.UserID, m.Username) {
+		s.Log.Debug("ignored a private message", "bot", m.BotID)
+		return
+	}
+	c := chat{bot: m.BotID, user: m.UserID}
+	switch {
+	case m.QueryID != 0:
+		s.pressed(ctx, c, m)
+	case m.Video != nil:
+		s.received(ctx, c, m)
+	default:
+		s.told(ctx, c, m)
+	}
+}
+
+// received starts a talk about a video. Its caption or its name may already say everything.
+func (s *Service) received(ctx context.Context, c chat, m tgpool.Private) {
+	d := &draft{messageID: m.MessageID, video: *m.Video, ref: naming.ParseRef(m.Text)}
+	if d.ref.TMDB == 0 {
+		d.ref.TMDB = naming.Parse(d.video.FileName, d.video.Caption).TMDBID
+	}
+	s.keep(c, d)
+	if d.ref.TMDB == 0 {
+		s.say(ctx, c, d.messageID, askIDText(d.video.FileName))
+		return
+	}
+	s.settle(ctx, c, d)
+}
+
+// told reads a text: an id, an episode, or a question for help.
+func (s *Service) told(ctx context.Context, c chat, m tgpool.Private) {
+	if strings.HasPrefix(m.Text, "/") {
+		s.say(ctx, c, 0, helpText)
+		return
+	}
+	ref := naming.ParseRef(m.Text)
+	if ref.TMDB == 0 && ref.Episode == 0 {
+		s.say(ctx, c, m.MessageID, noRefText)
+		return
+	}
+	if m.ReplyTo > 0 {
+		d, ok := s.recall(ctx, c, m.ReplyTo)
+		if !ok {
+			s.say(ctx, c, m.MessageID, goneText)
+			return
+		}
+		s.name(ctx, c, d, ref)
+		return
+	}
+	drafts, problem := s.meant(c, ref)
+	if problem != "" {
+		s.say(ctx, c, m.MessageID, problem)
+		return
+	}
+	for _, d := range drafts {
+		s.name(ctx, c, d, ref)
+	}
+}
+
+// meant finds the waiting videos a loose text talks about. One series id names a whole batch, as
+// long as every file says which episode it is.
+func (s *Service) meant(c chat, ref naming.Ref) (drafts []*draft, problem string) {
+	all := s.waiting[c]
+	if len(all) == 0 {
+		return nil, noVideoText
+	}
+	var open []*draft
+	batch := !ref.Movie && ref.Episode == 0
+	for _, d := range all {
+		if (d.ref.TMDB == 0) == (ref.TMDB == 0) {
+			continue
+		}
+		open = append(open, d)
+	}
+	if len(open) == 0 {
+		open = all
+	}
+	for _, d := range open {
+		batch = batch && naming.Parse(d.video.FileName, d.video.Caption).Episode
+	}
+	if len(open) > 1 && !batch {
+		return nil, severalText
+	}
+	return open, ""
+}
+
+// name adds what a person wrote to a video. An episode alone leaves the title as it was.
+func (s *Service) name(ctx context.Context, c chat, d *draft, ref naming.Ref) {
+	if ref.TMDB == 0 {
+		ref.TMDB = d.ref.TMDB
+	}
+	if ref.Episode == 0 && !ref.Movie && d.ref.Episode > 0 {
+		ref.Season, ref.Episode, ref.Series = d.ref.Season, d.ref.Episode, true
+	}
+	d.ref = ref
+	s.keep(c, d)
+	if d.ref.TMDB == 0 {
+		s.say(ctx, c, d.messageID, askIDText(d.video.FileName))
+		return
+	}
+	s.settle(ctx, c, d)
+}
+
+// pressed reads the answer to "film or series".
+func (s *Service) pressed(ctx context.Context, c chat, m tgpool.Private) {
+	if err := s.Bot.AnswerButton(ctx, m.BotID, m.QueryID); err != nil {
+		s.Log.Debug("cannot answer a button", "err", err)
+	}
+	series, messageID, tmdb, ok := readButton(m.Button)
+	if !ok {
+		s.say(ctx, c, 0, badButtonText)
+		return
+	}
+	d, ok := s.recall(ctx, c, messageID)
+	if !ok {
+		s.say(ctx, c, 0, goneText)
+		return
+	}
+	d.ref.TMDB, d.ref.Movie, d.ref.Series = tmdb, !series, series
+	s.keep(c, d)
+	s.settle(ctx, c, d)
+}
+
+// settle publishes a video when nothing is missing, and asks for the next missing thing otherwise.
+func (s *Service) settle(ctx context.Context, c chat, d *draft) {
+	parsed := naming.Parse(d.video.FileName, d.video.Caption)
+	found, err := s.find(ctx, d.ref, parsed.Episode)
+	if err != nil {
+		s.say(ctx, c, d.messageID, lookupFailedText(err))
+		return
+	}
+	if len(found) == 0 {
+		s.say(ctx, c, d.messageID, unknownText(d.ref))
+		d.ref = naming.Ref{}
+		return
+	}
+	if len(found) > 1 {
+		s.ask(ctx, c, d, found)
+		return
+	}
+	title := found[0]
+	d.ref.Movie, d.ref.Series = !title.series, title.series
+	if title.series && d.ref.Episode == 0 {
+		if !parsed.Episode || parsed.Number == 0 {
+			s.say(ctx, c, d.messageID, askEpisodeText(titleText(title.name, title.year, d.ref.TMDB)))
+			return
+		}
+		d.ref.Season, d.ref.Episode = parsed.Season, parsed.Number
+	}
+	if !title.series {
+		d.ref.Season, d.ref.Episode = 0, 0
+	}
+	if title.name == "" {
+		title.name, title.year = parsed.Title, parsed.Year
+	}
+	s.start(ctx, c, d, title)
+}
+
+func (s *Service) start(ctx context.Context, c chat, d *draft, t title) {
+	it := Item{BotID: c.bot, MessageID: d.messageID, Video: d.video, Title: t.name, Year: t.year, Ref: d.ref}
+	s.drop(c, d.messageID)
+	s.say(ctx, c, d.messageID, workingText(it))
+	select {
+	case s.jobs <- job{chat: c, item: it}:
+	case <-ctx.Done():
+	}
+}
+
+type title struct {
+	name   string
+	year   int
+	series bool
+}
+
+// find looks a TMDB id up. A bare number may be a film and a series. A file that says which
+// episode it is is taken for the series.
+func (s *Service) find(ctx context.Context, ref naming.Ref, episode bool) ([]title, error) {
+	kinds := []bool{false, true}
+	switch {
+	case ref.Movie:
+		kinds = []bool{false}
+	case ref.Series:
+		kinds = []bool{true}
+	case episode:
+		kinds = []bool{true, false}
+	}
+	var found []title
+	for _, series := range kinds {
+		t := title{series: series}
+		if s.Titles != nil {
+			var ok bool
+			var err error
+			if t.name, t.year, ok, err = s.Titles.ByTMDB(ctx, ref.TMDB, series); err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
+		}
+		if series && episode {
+			return []title{t}, nil
+		}
+		found = append(found, t)
+	}
+	return found, nil
+}
+
+func (s *Service) ask(ctx context.Context, c chat, d *draft, found []title) {
+	var buttons []tgpool.Button
+	for _, t := range found {
+		mark := "🎬 "
+		if t.series {
+			mark = "📺 "
+		}
+		buttons = append(buttons, tgpool.Button{
+			Text: mark + titleText(t.name, t.year, d.ref.TMDB),
+			Data: writeButton(t.series, d.messageID, d.ref.TMDB),
+		})
+	}
+	if err := s.Bot.SendPrivate(ctx, c.bot, c.user, d.messageID, askKindText(d.ref.TMDB), buttons); err != nil {
+		s.Log.Warn("cannot answer a person", "bot", c.bot, "err", err)
+	}
+}
+
+func (s *Service) say(ctx context.Context, c chat, replyTo int, text string) {
+	if err := s.Bot.SendPrivate(ctx, c.bot, c.user, replyTo, text, nil); err != nil {
+		s.Log.Warn("cannot answer a person", "bot", c.bot, "err", err)
+	}
+}
+
+// keep puts a video on the waiting list, once.
+func (s *Service) keep(c chat, d *draft) {
+	s.drop(c, d.messageID)
+	list := append(s.waiting[c], d)
+	if len(list) > waitingLimit {
+		list = list[len(list)-waitingLimit:]
+	}
+	s.waiting[c] = list
+}
+
+func (s *Service) drop(c chat, messageID int) {
+	var rest []*draft
+	for _, d := range s.waiting[c] {
+		if d.messageID != messageID {
+			rest = append(rest, d)
+		}
+	}
+	if len(rest) == 0 {
+		delete(s.waiting, c)
+		return
+	}
+	s.waiting[c] = rest
+}
+
+// recall finds the video of a message, also after a restart or after it was published.
+func (s *Service) recall(ctx context.Context, c chat, messageID int) (*draft, bool) {
+	for _, d := range s.waiting[c] {
+		if d.messageID == messageID {
+			return d, true
+		}
+	}
+	video, err := s.Bot.PrivateVideo(ctx, c.bot, messageID)
+	if err != nil {
+		s.Log.Warn("cannot read a private message", "bot", c.bot, "message", messageID, "err", err)
+		return nil, false
+	}
+	if video == nil {
+		return nil, false
+	}
+	for _, d := range s.waiting[c] {
+		if d.messageID == video.MessageID {
+			return d, true
+		}
+	}
+	return &draft{messageID: video.MessageID, video: *video}, true
+}
+
+func writeButton(series bool, messageID, tmdb int) string {
+	kind := "m"
+	if series {
+		kind = "s"
+	}
+	return strings.Join([]string{kind, strconv.Itoa(messageID), strconv.Itoa(tmdb)}, ":")
+}
+
+func readButton(data string) (series bool, messageID, tmdb int, ok bool) {
+	parts := strings.Split(data, ":")
+	if len(parts) != 3 || (parts[0] != "m" && parts[0] != "s") {
+		return false, 0, 0, false
+	}
+	messageID, err := strconv.Atoi(parts[1])
+	if err != nil {
+		return false, 0, 0, false
+	}
+	tmdb, err = strconv.Atoi(parts[2])
+	return parts[0] == "s", messageID, tmdb, err == nil && tmdb > 0 && messageID > 0
+}

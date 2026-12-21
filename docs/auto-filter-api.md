@@ -1,7 +1,7 @@
 # Auto-add filter
 
 The filter decides which titles from TMDB trending are added to the library automatically. It is
-edited in the panel (Sources, Auto-add filter) and in the setup wizard (Filter step, skippable).
+edited in the app (Sources, Auto-add filter) and in the setup wizard (Filter step, skippable).
 
 ## Scope
 
@@ -69,7 +69,7 @@ value in both lists of one part, are rejected.
 ## Config keys
 
 Saved to the settings file (`.env`) as comma separated lists. A key in the file wins over the
-environment, so a change from the panel applies without a restart.
+environment, so a change in the app applies without a restart.
 
 | Key | Meaning |
 | --- | --- |

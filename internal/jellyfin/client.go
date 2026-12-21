@@ -299,19 +299,18 @@ type SearchResult struct {
 // SearchMovie asks Jellyfin's own online providers for a title. Jellyfin already holds the
 // TMDB access, so no key is needed here.
 func (c *Client) SearchMovie(ctx context.Context, name string) ([]SearchResult, error) {
-	var out []SearchResult
-	err := c.post(ctx, "/Items/RemoteSearch/Movie", map[string]any{
-		"SearchInfo": map[string]any{"Name": name},
-		"ItemId":     "00000000000000000000000000000000",
-	}, &out)
-	return out, err
+	return c.remoteSearch(ctx, "Movie", map[string]any{"Name": name})
 }
 
 // SearchSeries asks Jellyfin's online providers for a series title.
 func (c *Client) SearchSeries(ctx context.Context, name string) ([]SearchResult, error) {
+	return c.remoteSearch(ctx, "Series", map[string]any{"Name": name})
+}
+
+func (c *Client) remoteSearch(ctx context.Context, kind string, info map[string]any) ([]SearchResult, error) {
 	var out []SearchResult
-	err := c.post(ctx, "/Items/RemoteSearch/Series", map[string]any{
-		"SearchInfo": map[string]any{"Name": name},
+	err := c.post(ctx, "/Items/RemoteSearch/"+kind, map[string]any{
+		"SearchInfo": info,
 		"ItemId":     "00000000000000000000000000000000",
 	}, &out)
 	return out, err

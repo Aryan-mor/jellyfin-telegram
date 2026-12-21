@@ -1,0 +1,219 @@
+package botinbox
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+
+	"github.com/Aryan-mor/jellyfin-telegram/internal/media"
+	"github.com/Aryan-mor/jellyfin-telegram/internal/naming"
+	"github.com/Aryan-mor/jellyfin-telegram/internal/tgpool"
+)
+
+const (
+	botID  = 7
+	person = 42
+)
+
+type sent struct {
+	replyTo int
+	text    string
+	buttons []tgpool.Button
+}
+
+type fakeBot struct {
+	sent   []sent
+	videos map[int]*media.File
+	pushed int
+}
+
+func (b *fakeBot) SendPrivate(_ context.Context, _, _ int64, replyTo int, text string, buttons []tgpool.Button) error {
+	b.sent = append(b.sent, sent{replyTo, text, buttons})
+	return nil
+}
+
+func (b *fakeBot) AnswerButton(context.Context, int64, int64) error { b.pushed++; return nil }
+
+func (b *fakeBot) PrivateVideo(_ context.Context, _ int64, id int) (*media.File, error) {
+	return b.videos[id], nil
+}
+
+func (b *fakeBot) last() sent {
+	if len(b.sent) == 0 {
+		return sent{}
+	}
+	return b.sent[len(b.sent)-1]
+}
+
+type fakeTitles map[string]string
+
+func (f fakeTitles) ByTMDB(_ context.Context, id int, series bool) (string, int, bool, error) {
+	name, ok := f[writeButton(series, 1, id)]
+	if name == "down" {
+		return "", 0, false, errors.New("jellyfin is down")
+	}
+	return name, 2000, ok, nil
+}
+
+type talk struct {
+	t   *testing.T
+	s   *Service
+	bot *fakeBot
+}
+
+func newTalk(t *testing.T) *talk {
+	bot := &fakeBot{videos: map[int]*media.File{}}
+	s := New(Service{
+		Bot: bot,
+		Titles: fakeTitles{
+			"m:1:603": "The Matrix", "s:1:1399": "Thrones", "m:1:10": "Ten", "s:1:10": "Ten Show", "m:1:500": "down",
+		},
+		Allowed: func(id int64, _ string) bool { return id == person },
+		Log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	return &talk{t: t, s: s, bot: bot}
+}
+
+func (k *talk) video(id int, name, caption string) {
+	k.t.Helper()
+	f := &media.File{MessageID: id, DocID: int64(id) * 100, FileName: name, Caption: caption, Size: 5}
+	k.bot.videos[id] = f
+	k.s.handle(k.t.Context(), tgpool.Private{BotID: botID, UserID: person, MessageID: id, Text: caption, Video: f})
+}
+
+func (k *talk) text(replyTo int, text string) {
+	k.t.Helper()
+	k.s.handle(k.t.Context(), tgpool.Private{BotID: botID, UserID: person, MessageID: 900, ReplyTo: replyTo, Text: text})
+}
+
+func (k *talk) queued() []Item {
+	var out []Item
+	for {
+		select {
+		case j := <-k.s.jobs:
+			out = append(out, j.item)
+		default:
+			return out
+		}
+	}
+}
+
+func (k *talk) wantOne(messageID int, title string, ref naming.Ref) {
+	k.t.Helper()
+	got := k.queued()
+	if len(got) != 1 || got[0].MessageID != messageID || got[0].Title != title || got[0].Ref != ref {
+		k.t.Fatalf("queued %+v, want message %d %q %+v; last answer %q", got, messageID, title, ref, k.bot.last().text)
+	}
+}
+
+func TestAVideoThenAnID(t *testing.T) {
+	k := newTalk(t)
+	k.video(1, "random_name.mkv", "")
+	if got := k.bot.last(); got.replyTo != 1 || !strings.Contains(got.text, "TMDB id") {
+		t.Fatalf("asked %+v", got)
+	}
+	k.text(0, "603")
+	k.wantOne(1, "The Matrix", naming.Ref{TMDB: 603, Movie: true})
+	if len(k.s.waiting) != 0 {
+		t.Errorf("the video still waits")
+	}
+}
+
+func TestTheCaptionMayNameTheTitle(t *testing.T) {
+	k := newTalk(t)
+	k.video(1, "a.mkv", "watch this https://www.themoviedb.org/movie/603")
+	k.wantOne(1, "The Matrix", naming.Ref{TMDB: 603, Movie: true})
+}
+
+func TestANumberThatIsAFilmAndASeriesIsAskedAbout(t *testing.T) {
+	k := newTalk(t)
+	k.video(1, "a.mkv", "10")
+	buttons := k.bot.last().buttons
+	if len(buttons) != 2 || len(k.queued()) != 0 {
+		t.Fatalf("buttons %+v", buttons)
+	}
+	k.s.handle(t.Context(), tgpool.Private{BotID: botID, UserID: person, QueryID: 5, Button: buttons[1].Data})
+	if !strings.Contains(k.bot.last().text, "Which episode") || k.bot.pushed != 1 {
+		t.Fatalf("answered %+v", k.bot.last())
+	}
+	k.text(0, "S02E03")
+	k.wantOne(1, "Ten Show", naming.Ref{TMDB: 10, Series: true, Season: 2, Episode: 3})
+}
+
+func TestOneSeriesIDNamesAWholeBatch(t *testing.T) {
+	k := newTalk(t)
+	k.video(1, "Show.S01E01.mkv", "")
+	k.video(2, "Show.S01E02.mkv", "")
+	k.text(0, "1399")
+	got := k.queued()
+	if len(got) != 2 || got[0].Ref.Episode != 1 || got[1].Ref.Episode != 2 || got[1].Title != "Thrones" {
+		t.Fatalf("queued %+v", got)
+	}
+}
+
+func TestSeveralFilmsNeedAnAnswerToTheVideo(t *testing.T) {
+	k := newTalk(t)
+	k.video(1, "a.mkv", "")
+	k.video(2, "b.mkv", "")
+	k.text(0, "603")
+	if len(k.queued()) != 0 || k.bot.last().text != severalText {
+		t.Fatalf("answered %q", k.bot.last().text)
+	}
+	k.text(2, "603")
+	k.wantOne(2, "The Matrix", naming.Ref{TMDB: 603, Movie: true})
+}
+
+func TestAnAnswerCorrectsAFinishedVideo(t *testing.T) {
+	k := newTalk(t)
+	k.video(1, "a.mkv", "603")
+	k.queued()
+	k.text(1, "tv 1399 S01E05")
+	k.wantOne(1, "Thrones", naming.Ref{TMDB: 1399, Series: true, Season: 1, Episode: 5})
+}
+
+func TestWrongIDsAndFailuresAreSaid(t *testing.T) {
+	k := newTalk(t)
+	k.text(0, "603")
+	if k.bot.last().text != noVideoText {
+		t.Errorf("no video: %q", k.bot.last().text)
+	}
+	k.video(1, "a.mkv", "")
+	for text, want := range map[string]string{
+		"77": "TMDB has no", "movie 500": "jellyfin is down", "hello": noRefText, "/start": helpText,
+	} {
+		k.text(0, text)
+		if got := k.bot.last().text; !strings.Contains(got, want) {
+			t.Errorf("%q answered %q, want %q", text, got, want)
+		}
+	}
+	k.text(0, "603")
+	k.wantOne(1, "The Matrix", naming.Ref{TMDB: 603, Movie: true})
+}
+
+func TestStrangersGetNoAnswer(t *testing.T) {
+	k := newTalk(t)
+	k.s.handle(t.Context(), tgpool.Private{BotID: botID, UserID: 1, MessageID: 1, Text: "/start"})
+	k.s.handle(t.Context(), tgpool.Private{BotID: botID, UserID: 1, MessageID: 2, Text: "603", Video: &media.File{DocID: 1}})
+	if len(k.bot.sent) != 0 || len(k.queued()) != 0 {
+		t.Fatalf("a stranger was answered: %+v", k.bot.sent)
+	}
+}
+
+func TestTheResultIsTold(t *testing.T) {
+	k := newTalk(t)
+	it := Item{MessageID: 1, Title: "The Matrix", Year: 1999, Ref: naming.Ref{TMDB: 603, Movie: true}}
+	for _, c := range []struct {
+		already bool
+		err     error
+		want    string
+	}{{false, nil, "✅ In the library: The Matrix (1999)"}, {true, nil, "Already"}, {false, errors.New("no rights"), "no rights"}} {
+		k.s.Publish = func(context.Context, Item) (media.File, bool, error) { return media.File{}, c.already, c.err }
+		k.s.publish(t.Context(), job{chat: chat{botID, person}, item: it})
+		if got := k.bot.last(); got.replyTo != 1 || !strings.Contains(got.text, c.want) {
+			t.Errorf("told %+v, want %q", got, c.want)
+		}
+	}
+}

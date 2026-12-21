@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -30,6 +29,7 @@ import (
 	"github.com/Aryan-mor/jellyfin-telegram/internal/hold"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/home"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/indexer"
+	"github.com/Aryan-mor/jellyfin-telegram/internal/indexqual"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/intake"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/jellyfin"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/lang"
@@ -52,7 +52,7 @@ import (
 	"github.com/Aryan-mor/jellyfin-telegram/internal/tgsource"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/tguser"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/version"
-	"github.com/Aryan-mor/jellyfin-telegram/internal/webui"
+
 	"github.com/gotd/td/tg"
 )
 
@@ -80,6 +80,8 @@ func serve(ctx context.Context, cfg config.Config, envPath string, log *slog.Log
 		// The page asks for one folder. By default that is the one that already holds data.
 		wizard.DefaultFolder = filepath.Dir(abs)
 	}
+	firstSetup := cfg.NeedsSetup()
+	wizard.First = firstSetup
 	var entry front.Switch
 	entry.Set(wizard.Waiting())
 	srv := &http.Server{Addr: cfg.GatewayListen, Handler: &entry, ReadHeaderTimeout: 15 * time.Second}
@@ -91,14 +93,17 @@ func serve(ctx context.Context, cfg config.Config, envPath string, log *slog.Log
 		_ = srv.Shutdown(shutdownCtx)
 	}()
 
-	firstSetup := cfg.NeedsSetup()
 	if firstSetup {
-		address := fmt.Sprintf("%s/setup?code=%s", cfg.LoopbackURL(), wizard.Code())
-		fmt.Printf("\nLeave this window open until setup finishes.\n\n    %s\n\n", address)
+		fmt.Printf("\nOpen the Jellyfin Telegram app to finish the setup.\n")
+		fmt.Printf("On another computer, connect the app to this address with this code:\n")
+		for _, a := range reachableAddresses(cfg.GatewayListen) {
+			fmt.Printf("    %s\n", a)
+		}
+		fmt.Printf("    code %s\n\n", wizard.Code())
 		watchSetup(wizard)
-		wizard.SetStatus(setup.Status{Stage: "Waiting for you in the browser", Percent: 0})
+		wizard.SetStatus(setup.Status{Stage: "Waiting for you in the app"})
 		wizard.SetAuto(newAutoSetup(ctx, filepath.Join(cfg.DataDir, "users"), log))
-		openBrowser(address)
+
 		select {
 		case <-wizard.Saved():
 		case err := <-srvErr:
@@ -325,17 +330,16 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 	// A failed group setup must not stop playback. The library then runs as a plain channel, and
 	// the panel shows what went wrong.
 	hub := newGroupHub(ctx, log, cfg.SignedLibrary, func(ctx context.Context) (*intake.Service, error) {
-		return openGroup(ctx, cfg, pool, cat, users, sources, news, lib, log)
+		return openGroup(ctx, cfg, envPath, pool, cat, users, sources, news, lib, log)
 	})
 	options := front.Options{
 		Gateway: gw,
 		Setup:   wizard.Handler(),
-		Panel: settingsPanel(envPath, cfg.DataDir, wizard.Code(), pool, cat, cfg.ChannelID, cfg.GatewayListen, log, seerrTarget != nil, accounts, users, local, personal, sources, news, hub, journal, channelIndex,
+		Panel: settingsPanel(envPath, cfg.DataDir, wizard, pool, cat, cfg.ChannelID, cfg.GatewayListen, log, seerrTarget != nil, accounts, users, local, personal, sources, news, hub, journal, channelIndex,
 			func() []panel.Account { return signInDetails(cfg, creds, seerrTarget != nil) }),
 		StreamBase: streamBase,
 		Seerr:      seerrTarget,
 		SeerrState: seerrState,
-		UI:         webui.Assets(),
 	}
 	if cfg.JellyfinURL != "" {
 		target, err := url.Parse(cfg.JellyfinURL)
@@ -408,7 +412,7 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 		fmt.Printf("\nSeerr is at the same addresses, under /seerr/\n")
 		fmt.Printf("Sign in there with the same Jellyfin user.\n")
 	}
-	fmt.Printf("\nSettings panel:\n    %s/panel\n\n", cfg.LoopbackURL())
+	fmt.Printf("\nTo change settings, open the Jellyfin Telegram app.\n\n")
 	if setupConsole {
 		fmt.Fprintf(os.Stderr, "\nSetup finished. This window can be closed.\nThe server keeps running, and it starts again when you sign in.\n")
 		releaseConsole()
@@ -442,10 +446,11 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 	if cfg.JellyfinEnabled() {
 		idx.SetIdentifier(jellyfin.Identifier{Client: jellyfin.New(cfg.JellyfinURL, cfg.JellyfinAPIKey)})
 	}
+	added := startBotInbox(ctx, cfg, envPath, pool, cat, users, hub, idx, log)
 	loopDone := make(chan struct{})
 	go func() {
 		defer close(loopDone)
-		syncLoop(ctx, cfg, idx, homeIdx, prober, pool, cat, log)
+		syncLoop(ctx, cfg, idx, homeIdx, prober, pool, cat, added, log)
 	}()
 	archiveDone := make(chan struct{})
 	go func() {
@@ -540,13 +545,14 @@ func startLocal(cfg config.Config, envPath string, cat *catalog.Catalog, pool *t
 	return svc
 }
 
-func settingsPanel(envPath, dataDir, code string, pool *tgpool.Pool, cat *catalog.Catalog, channel int64, listen string, log *slog.Logger, seerr bool, ctl *accountControl, users *tguser.Manager, local *localmedia.Service, personal *home.Service, sources *tgsource.Service, news *newsfeed.Service, hub *groupHub, journal *actlog.Store, channels *chanindex.Client, accounts func() []panel.Account) http.Handler {
+func settingsPanel(envPath, dataDir string, wizard *setup.Wizard, pool *tgpool.Pool, cat *catalog.Catalog, channel int64, listen string, log *slog.Logger, seerr bool, ctl *accountControl, users *tguser.Manager, local *localmedia.Service, personal *home.Service, sources *tgsource.Service, news *newsfeed.Service, hub *groupHub, journal *actlog.Store, channels *chanindex.Client, accounts func() []panel.Account) http.Handler {
 	jobs := &panelJobs{}
 	opened := time.Now()
 	return panel.New(panel.Options{
 		Starting:  func() bool { return usersWarming(users, opened) },
 		Accounts:  accounts,
-		Code:      code,
+		Code:      wizard.Code(),
+		Session:   wizard.Session(),
 		EnvPath:   envPath,
 		Seerr:     seerr,
 		Pace:      ctl.state,
@@ -978,24 +984,6 @@ func usableAddress(ip net.IP) bool {
 	return v4.IsPrivate() || (v4[0] == 100 && v4[1]&0xC0 == 64)
 }
 
-// openBrowser is a convenience. On a machine with no desktop it fails, and the address printed on the
-// console remains.
-func openBrowser(address string) {
-	if os.Getenv("JFTG_NO_BROWSER") != "" {
-		return
-	}
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", address)
-	case "darwin":
-		cmd = exec.Command("open", address)
-	default:
-		cmd = exec.Command("xdg-open", address)
-	}
-	_ = cmd.Start()
-}
-
 func setupSubtitles(ctx context.Context, cfg config.Config, cat *catalog.Catalog, pool *tgpool.Pool, users *tguser.Manager, jf *jellyfin.Client, prober *jellyfin.Prober, log *slog.Logger) error {
 	if cfg.SubtitleLanguage == "" {
 		log.Info("SUBTITLE_LANGUAGE is not set, so subtitles are not handled")
@@ -1043,7 +1031,7 @@ func setupSubtitles(ctx context.Context, cfg config.Config, cat *catalog.Catalog
 
 // openGroup prepares the shared library on the main channel. Nil means it is off, and the channel
 // is read as it always was.
-func openGroup(ctx context.Context, cfg config.Config, pool *tgpool.Pool, cat *catalog.Catalog, users *tguser.Manager, sources *tgsource.Service, news *newsfeed.Service, lib *library.Library, log *slog.Logger) (*intake.Service, error) {
+func openGroup(ctx context.Context, cfg config.Config, envPath string, pool *tgpool.Pool, cat *catalog.Catalog, users *tguser.Manager, sources *tgsource.Service, news *newsfeed.Service, lib *library.Library, log *slog.Logger) (*intake.Service, error) {
 	if !cfg.SignedLibrary {
 		return nil, nil
 	}
@@ -1068,6 +1056,8 @@ func openGroup(ctx context.Context, cfg config.Config, pool *tgpool.Pool, cat *c
 		DeleteOriginals: cfg.InboxDeleteOriginals, Lang: cfg.SubtitleLanguage, Log: log,
 		// A post starts as "subtitles" only when this installation will prepare them.
 		Subtitles: cfg.JellyfinEnabled() && cfg.ExtractBytesPerSecond > 0,
+		Sizes:     func() indexqual.Set { return indexqual.Load(envPath) },
+		Blocks:    pool,
 	}
 	svc.Fingerprint = func(ctx context.Context, f media.File) (fileid.Sample, error) {
 		return fingerprint(ctx, pool, f)
@@ -1436,7 +1426,7 @@ func syncHome(ctx context.Context, idx *indexer.Indexer, log *slog.Logger) {
 	}
 }
 
-func syncLoop(parent context.Context, cfg config.Config, idx, homeIdx *indexer.Indexer, prober *jellyfin.Prober, pool *tgpool.Pool, cat *catalog.Catalog, log *slog.Logger) {
+func syncLoop(parent context.Context, cfg config.Config, idx, homeIdx *indexer.Indexer, prober *jellyfin.Prober, pool *tgpool.Pool, cat *catalog.Catalog, sent <-chan struct{}, log *slog.Logger) {
 	ctx := parent
 	probe := func(refresh bool) {
 		if prober == nil {
@@ -1517,6 +1507,14 @@ func syncLoop(parent context.Context, cfg config.Config, idx, homeIdx *indexer.I
 		case <-parent.Done():
 			return
 		case <-hold.Changed():
+		case <-sent:
+			if hold.Stopped() {
+				continue
+			}
+			ctx, stop = hold.Begin(parent)
+			probe(true)
+			stop()
+			ctx = parent
 		case <-syncTick.C:
 			if hold.Stopped() {
 				continue

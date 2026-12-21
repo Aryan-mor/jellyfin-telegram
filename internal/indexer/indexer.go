@@ -382,6 +382,9 @@ func (x *Indexer) add(ctx context.Context, f media.File) error {
 	if naming.Section(f.FileName, f.Caption, f.MIME) == naming.SectionMusic {
 		return x.addMusic(ctx, f)
 	}
+	if f.Kept, err = x.cat.DocKept(ctx, f.DocID); err != nil {
+		return err
+	}
 	if skip, err := x.qualitySkip(ctx, &f); err != nil {
 		return err
 	} else if skip {
@@ -406,14 +409,7 @@ func (x *Indexer) add(ctx context.Context, f media.File) error {
 	if fromTitle > 0 {
 		tmdb = fromTitle
 	}
-	if keep, err := x.seerrProtected(ctx, tmdb, episode); err != nil {
-		x.log.Warn("cannot read Seerr keep list", "message", f.MessageID, "tmdb", tmdb, "err", err)
-	} else if keep {
-		// protected by Seerr request or watchlist
-	} else if blocked, err := x.countryBlocked(ctx, tmdb, episode); err != nil {
-		x.log.Warn("cannot read country", "message", f.MessageID, "tmdb", tmdb, "err", err)
-	} else if blocked {
-		x.log.Info("skipped excluded country", "message", f.MessageID, "tmdb", tmdb, "file", f.FileName)
+	if !f.Kept && x.wrongCountry(ctx, f, tmdb, episode) {
 		return errSkip
 	}
 	rel := p.RelPath(f.MessageID, "")
@@ -723,6 +719,28 @@ func (x *Indexer) seerrProtected(ctx context.Context, tmdb int, episode bool) (b
 	return x.seerrKeep(ctx, tmdb, episode)
 }
 
+// wrongCountry reports that a new file belongs to an excluded country and nobody asked for it in
+// Seerr. A lookup that fails lets the file in.
+func (x *Indexer) wrongCountry(ctx context.Context, f media.File, tmdb int, episode bool) bool {
+	keep, err := x.seerrProtected(ctx, tmdb, episode)
+	if err != nil {
+		x.log.Warn("cannot read Seerr keep list", "message", f.MessageID, "tmdb", tmdb, "err", err)
+		return false
+	}
+	if keep {
+		return false
+	}
+	blocked, err := x.countryBlocked(ctx, tmdb, episode)
+	if err != nil {
+		x.log.Warn("cannot read country", "message", f.MessageID, "tmdb", tmdb, "err", err)
+		return false
+	}
+	if blocked {
+		x.log.Info("skipped excluded country", "message", f.MessageID, "tmdb", tmdb, "file", f.FileName)
+	}
+	return blocked
+}
+
 // countryBlocked reports that this title's country is excluded. Unknown and unset filters pass.
 func (x *Indexer) countryBlocked(ctx context.Context, tmdb int, episode bool) (bool, error) {
 	if x.personal || x.countries == nil || x.countryEnv == "" || tmdb <= 0 {
@@ -739,85 +757,21 @@ func (x *Indexer) countryBlocked(ctx context.Context, tmdb int, episode bool) (b
 	return f.BlocksCountry(codes), nil
 }
 
-// qualitySkip reports that this file is outside the sizes chosen in the settings file.
-// The name wins. With no size in the name, Telegram's picture size is used, then a short
-// read of the file header. Music is kept. With no list, every file is kept.
-// A header that cannot be read returns the error so the same post is tried again.
-// A header with no picture size is skipped.
+// qualitySkip reports that this file is outside the sizes chosen in the settings file. A picture
+// size that had to be measured is kept on f.
 func (x *Indexer) qualitySkip(ctx context.Context, f *media.File) (bool, error) {
 	if x.personal || x.settings == "" {
 		return false, nil
 	}
-	sel := indexqual.Load(x.settings)
-	if sel.All() {
-		return false, nil
-	}
-	if indexqual.Bucket(f.FileName, f.Caption) != "" {
-		return !sel.Allows(f.FileName, f.Caption), nil
-	}
-	if indexqual.BucketOf(f.Width, f.Height) == "" {
-		w, h, ok, err := x.measure(ctx, *f)
-		if err != nil {
-			return false, err
-		}
-		if !ok {
-			return true, nil
-		}
-		f.Width, f.Height = w, h
-		x.log.Info("measured picture", "message", f.MessageID, "file", f.FileName, "width", w, "height", h)
-	}
-	return !sel.AllowsSize(f.FileName, f.Caption, f.Width, f.Height), nil
-}
-
-// blockReader reads one slice of a document. The pool does this without taking the whole file.
-type blockReader interface {
-	FetchBlock(ctx context.Context, messageID int, docID, block, size int64) ([]byte, error)
-}
-
-const measureBlocks = 2
-
-func (x *Indexer) measure(ctx context.Context, f media.File) (int, int, bool, error) {
-	src, ok := x.src.(blockReader)
-	if !ok || f.Size <= 0 || f.MessageID <= 0 {
-		return 0, 0, false, nil
-	}
-	head, err := x.readBlocks(ctx, src, f, 0, measureBlocks)
+	src, _ := x.src.(indexqual.BlockReader)
+	got, err := indexqual.Load(x.settings).Decide(ctx, src, f)
 	if err != nil {
-		return 0, 0, false, err
+		return false, err
 	}
-	if w, h, ok := indexqual.PictureSize(head); ok {
-		return w, h, true, nil
+	if got.Measured && f.Width > 0 {
+		x.log.Info("measured picture", "message", f.MessageID, "file", f.FileName, "width", f.Width, "height", f.Height)
 	}
-	total := int((f.Size + media.BlockSize - 1) / media.BlockSize)
-	start := total - measureBlocks
-	if start < measureBlocks {
-		start = measureBlocks
-	}
-	if start >= total {
-		return 0, 0, false, nil
-	}
-	tail, err := x.readBlocks(ctx, src, f, start, total-start)
-	if err != nil {
-		return 0, 0, false, err
-	}
-	w, h, ok := indexqual.PictureSize(tail)
-	return w, h, ok, nil
-}
-
-func (x *Indexer) readBlocks(ctx context.Context, src blockReader, f media.File, start, n int) ([]byte, error) {
-	var buf []byte
-	for i := 0; i < n; i++ {
-		block := start + i
-		if int64(block)*media.BlockSize >= f.Size {
-			break
-		}
-		part, err := src.FetchBlock(ctx, f.MessageID, f.DocID, int64(block), f.Size)
-		if err != nil {
-			return nil, err
-		}
-		buf = append(buf, part...)
-	}
-	return buf, nil
+	return got.Skip, nil
 }
 
 // syncQuality drops sizes that are no longer wanted and, when the list changes, walks the
@@ -844,7 +798,7 @@ func (x *Indexer) syncQuality(ctx context.Context) error {
 		if strings.HasPrefix(f.RelPath, "Music/") || strings.HasPrefix(f.RelPath, "Home/") {
 			continue
 		}
-		if sel.AllowsSize(f.FileName, f.Caption, f.Width, f.Height) {
+		if f.Kept || sel.AllowsSize(f.FileName, f.Caption, f.Width, f.Height) {
 			continue
 		}
 		if err := x.remove(ctx, f); err != nil {
@@ -931,7 +885,7 @@ func (x *Indexer) dropExcluded(ctx context.Context) error {
 			continue
 		}
 		p := naming.Parse(f.FileName, f.Caption)
-		if p.TMDBID <= 0 {
+		if f.Kept || p.TMDBID <= 0 {
 			continue
 		}
 		key := "m"

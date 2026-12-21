@@ -1,6 +1,5 @@
-// Package panel is the page for a server that is already running. It edits the Telegram
-// settings, links to Jellyfin and Seerr, and explains how to open Jellyfin from
-// another network.
+// Package panel is the API the desktop app uses for a service that is already running. It edits the
+// Telegram settings and reports what the service does.
 package panel
 
 import (
@@ -18,13 +17,14 @@ import (
 
 	"github.com/joho/godotenv"
 
+	"github.com/Aryan-mor/jellyfin-telegram/internal/access"
+	"github.com/Aryan-mor/jellyfin-telegram/internal/botinbox"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/config"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/indexqual"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/lang"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/setup"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/subtitles"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/version"
-	"github.com/Aryan-mor/jellyfin-telegram/internal/webui"
 )
 
 // LiveBot is one bot the running service already connected.
@@ -52,8 +52,10 @@ type Counters struct {
 
 // Options wires the page to the running service.
 type Options struct {
-	// Code is the same secret as the setup page. The port is shared, so the page must not be open.
+	// Code is the same secret as the setup. The port is shared, so the API must not be open.
 	Code string
+	// Session gives the code to the desktop app on this computer. It may be nil.
+	Session http.HandlerFunc
 	// EnvPath is the settings file the page writes.
 	EnvPath string
 	// Verify tries a set of bots against Telegram before anything is saved.
@@ -150,7 +152,10 @@ func New(o Options) http.Handler {
 		p.series = newSampler(o.Totals)
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /panel", p.guard(p.handlePage))
+	mux.HandleFunc("GET /panel", access.Page)
+	if o.Session != nil {
+		mux.HandleFunc("GET "+access.SessionPath, o.Session)
+	}
 	mux.HandleFunc("GET /panel/state", p.guard(p.handleState))
 	mux.HandleFunc("POST /panel/settings", p.guard(p.handleSettings))
 	mux.HandleFunc("POST /panel/ui-language", p.guard(p.handleUILanguage))
@@ -175,6 +180,7 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("POST /panel/forum/{action}", p.guard(p.handleForumAction))
 	mux.HandleFunc("POST /panel/search", p.guard(p.handleSearch))
 	mux.HandleFunc("POST /panel/index-quality", p.guard(p.handleIndexQuality))
+	mux.HandleFunc("POST /panel/senders", p.guard(p.handleSenders))
 	mux.HandleFunc("POST /panel/restart", p.guard(p.handleRestart))
 	mux.HandleFunc("POST /panel/automation", p.guard(p.handleAutomation))
 	mux.HandleFunc("GET /panel/update", p.guard(func(w http.ResponseWriter, r *http.Request) {
@@ -184,38 +190,7 @@ func New(o Options) http.Handler {
 	if o.AutoFilter != nil {
 		o.AutoFilter.Mount(mux, "/panel", p.guard)
 	}
-	// Screens such as /panel/bots. A more specific API route, like GET /panel/state, still wins.
-	mux.HandleFunc("GET /panel/{path...}", p.guard(p.handlePage))
 	return mux
-}
-
-// pagePaths are addresses the panel itself navigates to. Refresh must return the page.
-var pagePaths = map[string]struct{}{
-	"/panel":                   {},
-	"/panel/accounts":          {},
-	"/panel/channel":           {},
-	"/panel/channel/mirrors":   {},
-	"/panel/channel/shared":    {},
-	"/panel/channel/home":      {},
-	"/panel/channel/subtitles": {},
-	"/panel/telegram":          {},
-	"/panel/bots":              {},
-	"/panel/logs":              {},
-	"/panel/logs/overview":     {},
-	"/panel/logs/details":      {},
-	"/panel/api":               {},
-	"/panel/sources/filter":    {},
-	"/panel/sources":           {},
-	"/panel/news":              {},
-	"/panel/local":             {},
-	"/panel/away":              {},
-}
-
-// pageAPIs are screens that share a path with a JSON GET. A browser load gets the page;
-// a fetch without text/html still gets the JSON.
-var pageAPIs = map[string]struct{}{
-	"/panel/local":   {},
-	"/panel/sources": {},
 }
 
 type panel struct {
@@ -223,34 +198,14 @@ type panel struct {
 	series *sampler
 }
 
-func wantsDocument(r *http.Request) bool {
-	if r.Header.Get("Sec-Fetch-Dest") == "document" || r.Header.Get("Sec-Fetch-Mode") == "navigate" {
-		return true
-	}
-	return strings.Contains(r.Header.Get("Accept"), "text/html")
-}
-
 func (p *panel) guard(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		code := r.URL.Query().Get("code")
-		codeOK := subtle.ConstantTimeCompare([]byte(code), []byte(p.o.Code)) == 1
-		if _, page := pagePaths[r.URL.Path]; r.Method == http.MethodGet && page {
-			_, api := pageAPIs[r.URL.Path]
-			// /panel/local and /panel/sources are also JSON. Only a real page load takes the HTML.
-			if !api || wantsDocument(r) {
-				if codeOK || fromThisMachine(r) {
-					p.handlePage(w, r)
-					return
-				}
-				http.Error(w, "On this computer open /panel. From anywhere else, use the address shown on that page.", http.StatusForbidden)
-				return
-			}
-		}
-		if codeOK {
-			next(w, r)
+		if subtle.ConstantTimeCompare([]byte(code), []byte(p.o.Code)) != 1 {
+			http.Error(w, "The code is not right. Open the desktop app on the computer where the service runs.", http.StatusForbidden)
 			return
 		}
-		http.Error(w, "On this computer open /panel. From anywhere else, use the address shown on that page.", http.StatusForbidden)
+		next(w, r)
 	}
 }
 
@@ -286,21 +241,6 @@ func (p *panel) handleActivity(w http.ResponseWriter, r *http.Request) {
 		items = []any{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "page": page, "pages": pages})
-}
-
-func (p *panel) handlePage(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(webui.Page("panel.html", p.o.Code))
-}
-
-func fromThisMachine(r *http.Request) bool {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }
 
 type address struct {
@@ -343,6 +283,7 @@ type state struct {
 	Pace           any       `json:"pace,omitempty"`
 	TelegramSearch bool      `json:"telegram_search"`
 	IndexQualities []string  `json:"index_qualities,omitempty"`
+	Senders        []string  `json:"senders"`
 	Mirrors        any       `json:"mirrors,omitempty"`
 	Local          bool      `json:"local"`
 	Sources        bool      `json:"sources"`
@@ -406,6 +347,27 @@ func (p *panel) handleIndexQuality(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "qualities": picked.IDs()})
+}
+
+// handleSenders saves who may send videos to the bots, besides the signed-in accounts.
+func (p *panel) handleSenders(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Senders []string `json:"senders"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	senders, err := botinbox.CleanSenders(body.Senders)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := setup.UpdateEnv(p.o.EnvPath, map[string]string{botinbox.AllowKey: senders.Env()}); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "senders": senders})
 }
 
 func (p *panel) handleState(w http.ResponseWriter, r *http.Request) {
@@ -1060,6 +1022,7 @@ type fileSettings struct {
 	tokens         []string
 	telegramSearch bool
 	indexQualities []string
+	senders        []string
 	subdlSet       bool
 	geminiSet      bool
 }
@@ -1098,6 +1061,7 @@ func readFile(path string) (fileSettings, error) {
 	if q, err := indexqual.Parse(m[indexqual.Key]); err == nil {
 		s.indexQualities = q.IDs()
 	}
+	s.senders = append([]string{}, botinbox.ParseSenders(m[botinbox.AllowKey])...)
 	return s, nil
 }
 
@@ -1112,7 +1076,7 @@ func (p *panel) snapshot() (state, error) {
 			live[b.ID] = b
 		}
 	}
-	s := state{ChannelID: cur.channel, Language: cur.language, UILanguage: cur.uiLanguage, SubDLSet: cur.subdlSet, GeminiSet: cur.geminiSet, Bots: []botView{}, Seerr: p.o.Seerr, Accounts: []Account{}, TelegramSearch: cur.telegramSearch, IndexQualities: cur.indexQualities}
+	s := state{ChannelID: cur.channel, Language: cur.language, UILanguage: cur.uiLanguage, SubDLSet: cur.subdlSet, GeminiSet: cur.geminiSet, Bots: []botView{}, Seerr: p.o.Seerr, Accounts: []Account{}, TelegramSearch: cur.telegramSearch, IndexQualities: cur.indexQualities, Senders: cur.senders}
 	// The API this build ships with is not a value the person chose. The panel says "default"
 	// and never sends that id, even when only the hash was replaced.
 	if defID, defHash, ok := config.DefaultAPI(); ok && cur.apiID == defID && cur.hash == defHash {

@@ -31,12 +31,13 @@ with the full video. Feel free to contribute: see [Contributing](#contributing).
   <img src="docs/images/architecture.svg" alt="How jellyfin-telegram connects Telegram and Jellyfin" width="90%">
 </p>
 
-It is one binary for Windows and Linux. It needs no CGO, no FUSE and no database server.
+The service is one binary for Windows and Linux. It needs no CGO, no FUSE and no database server. A
+desktop app sets it up and changes its settings.
 
 ## Quick start (about two minutes)
 
 You do not need Go, Git, Node or a terminal full of steps. One command installs it, starts it at
-every login and opens the setup page. There you type your **phone number** and the code Telegram
+every login and opens the desktop app. There you type your **phone number** and the code Telegram
 sends you. The channel, the bots and Jellyfin are created and configured for you.
 
 **Windows.** Download [`install-windows.cmd`](https://github.com/Aryan-mor/jellyfin-telegram/releases/latest/download/install-windows.cmd)
@@ -48,7 +49,10 @@ irm https://github.com/Aryan-mor/jellyfin-telegram/releases/latest/download/inst
 
 To install it yourself, download [`jellyfin-telegram-windows-amd64.zip`](https://github.com/Aryan-mor/jellyfin-telegram/releases/latest/download/jellyfin-telegram-windows-amd64.zip)
 from the [latest release](https://github.com/Aryan-mor/jellyfin-telegram/releases/latest). Unpack
-it into an empty folder and run `jellyfin-telegram.exe`. The setup page opens by itself.
+it into `%LOCALAPPDATA%\jellyfin-telegram` and install the app,
+[`jellyfin-telegram-desktop-windows-x64.exe`](https://github.com/Aryan-mor/jellyfin-telegram/releases/latest/download/jellyfin-telegram-desktop-windows-x64.exe).
+The app starts the service and takes you through the setup. Neither file is signed, so Windows warns the
+first time: click **More info**, then **Run anyway**.
 
 **Linux.** Paste this in a terminal. That is the file to get:
 
@@ -57,11 +61,16 @@ curl -fsSL https://github.com/Aryan-mor/jellyfin-telegram/releases/latest/downlo
 ```
 
 To install it yourself, download the archive for the machine from the
-[latest release](https://github.com/Aryan-mor/jellyfin-telegram/releases/latest), unpack it into an
-empty folder and run `./jellyfin-telegram`. The setup page opens by itself.
+[latest release](https://github.com/Aryan-mor/jellyfin-telegram/releases/latest), unpack it into
+`~/jellyfin-telegram` and run `./jellyfin-telegram`. Then open the app for the same machine.
 
 - A normal PC: [`jellyfin-telegram-linux-amd64.tar.gz`](https://github.com/Aryan-mor/jellyfin-telegram/releases/latest/download/jellyfin-telegram-linux-amd64.tar.gz)
+  and [`jellyfin-telegram-desktop-linux-x86_64.AppImage`](https://github.com/Aryan-mor/jellyfin-telegram/releases/latest/download/jellyfin-telegram-desktop-linux-x86_64.AppImage)
 - A Raspberry Pi or other ARM64 machine: [`jellyfin-telegram-linux-arm64.tar.gz`](https://github.com/Aryan-mor/jellyfin-telegram/releases/latest/download/jellyfin-telegram-linux-arm64.tar.gz)
+  and [`jellyfin-telegram-desktop-linux-arm64.AppImage`](https://github.com/Aryan-mor/jellyfin-telegram/releases/latest/download/jellyfin-telegram-desktop-linux-arm64.AppImage)
+
+On a server without a screen the installer leaves the app out and prints an address and a code. Install
+the app on another computer, choose **Connect to another computer**, and type them there.
 
 **Nightly.** Same installers, but the build is the nightly one. A nightly install only offers newer
 nightlies. A stable install only offers stable releases. Run the installer again to update; it
@@ -74,16 +83,16 @@ and double-click it. Linux:
 curl -fsSL https://github.com/Aryan-mor/jellyfin-telegram/releases/latest/download/install.sh | JFTG_CHANNEL=nightly sh
 ```
 
-The installer also puts a **jellyfin-telegram panel** shortcut on your Desktop (and in the Start
-menu or applications menu). Click it any time to open the panel.
+The installer also puts **Jellyfin Telegram** in your Start menu or applications menu. Open it any time
+to change a setting. The service keeps running when the app is closed.
 
-When the setup page finishes, Jellyfin is at `http://127.0.0.1:8097` and the panel is at
-`http://127.0.0.1:8097/panel`.
+When the setup finishes, Jellyfin is at `http://127.0.0.1:8097`.
 
 **Updates.** A release is published when someone runs `pnpm release:stable` or
 `pnpm release:nightly`. Stable versions are `1.0.N`. Nightly versions are `1.0.(N+1)-nightly.K`
-(a prerelease of the next stable, so they sort above `1.0.N`) and do not move the stable download. The panel shows a blue bar only for a newer build on the same
-channel. To update, run the same install command again: your settings and library are kept.
+(a prerelease of the next stable, so they sort above `1.0.N`) and do not move the stable download. The app tells you about
+a newer build on the same channel and can install the service part itself. To update both the service and
+the app, run the same install command again: your settings and library are kept.
 
 **Something went wrong?** See [Troubleshooting](docs/TROUBLESHOOTING.md): every common error
 message and what to do. Everything else in this file is optional detail.
@@ -92,15 +101,16 @@ message and what to do. Everything else in this file is optional detail.
 
 - Stock Jellyfin: any official client works, nothing to patch
 - Parallel bot pool for fast reads, with HTTP range support and seeking
-- Zero-config setup page that downloads and configures a private Jellyfin for you
-- Everything on one port (8097): Jellyfin, streams, setup page and web panel
+- Zero-config setup in a desktop app that downloads and configures a private Jellyfin for you
+- Everything on one port (8097): Jellyfin, streams and the settings API of the app
 - Automatic Movies/Shows naming with TMDB matching
 - Subtitle detection, online fetching and one-time extraction of embedded tracks
+- Send a video to one of your bots with its TMDB id, and it is added ahead of the queue
 - Optional Seerr, channel forwarding and local media upload
 
 ## Languages
 
-The setup page asks for a language first. The panel can change it later, at the bottom of the side menu. The choice is saved on this computer.
+The app asks for a language first. You can change it later, at the bottom of the side menu. The choice is saved on this computer.
 
 | Code | Language |
 | --- | --- |
@@ -109,16 +119,9 @@ The setup page asks for a language first. The panel can change it later, at the 
 | `de` | Deutsch |
 | `tr` | Türkçe |
 
-The strings live in [`web/src/locales/`](web/src/locales). English is the source file. Persian, German and Turkish are the translations. Edit them on [Hosted Weblate](https://hosted.weblate.org/) by adding this repository as a component:
+The strings live in [`desktop/src/renderer/src/locales/`](desktop/src/renderer/src/locales). The English text is the key, so there is no English file. Persian, German and Turkish are the translations. A test fails when a text is missing or no longer used.
 
-| Setting | Value |
-| --- | --- |
-| File format | i18next JSON file v3 |
-| File mask | `web/src/locales/*.json` |
-| Monolingual base language file | `web/src/locales/en.json` |
-| Template for new translations | Empty |
-
-A new language is a new `web/src/locales/<code>.json` file. The page only offers `en`, `fa`, `de` and `tr` until that code is added to the list in `web/src/lib/i18n.ts` and `NormalizeUILanguage` in `internal/config/config.go`.
+A new language is a new `<code>.json` file there. The app only offers `en`, `fa`, `de` and `tr` until that code is added to the list in `desktop/src/renderer/src/lib/i18n.ts` and `NormalizeUILanguage` in `internal/config/config.go`.
 
 ## Contents
 
@@ -129,7 +132,8 @@ A new language is a new `web/src/locales/<code>.json` file. The page only offers
 - [Quick start](#quick-start-about-two-minutes)
 - [Install from source](#install) ([Windows](#windows), [Linux](#linux))
 - [First run and setup](#first-run-and-setup)
-- [Using the panel](#using-the-panel)
+- [Using the app](#using-the-app)
+- [Sending a video to a bot](#sending-a-video-to-a-bot)
 - [Using your own Jellyfin](#using-your-own-jellyfin)
 - [Opening it from another device](#opening-it-from-another-device)
 - [Settings reference](#settings-reference)
@@ -154,18 +158,20 @@ A new language is a new `web/src/locales/<code>.json` file. The page only offers
   block cache.
 - **Bot pool for speed.** You give any number of bots, each an admin of the channel. Blocks are
   read from all bots in parallel, so more bots mean more throughput.
-- **Managed Jellyfin.** With no settings at all the program opens a setup page, downloads the
+- **Managed Jellyfin.** With no settings at all the program waits for the setup in the app, downloads the
   official Jellyfin 12.4, runs it privately on loopback, creates the Movies and Shows libraries
   and signs you in. Or point it at a Jellyfin you already run.
-- **One port.** Jellyfin, the streams, the setup page and the panel are all served on port 8097.
+- **One port.** Jellyfin, the streams and the settings API of the app are all served on port 8097.
 - **Automatic naming.** File names and captions become `Movies/Name (Year)` and
   `Shows/Name/Season 01`, with TMDB matching. A TMDB id in the caption gives an exact match.
   Home videos with no match get a `movie.nfo` and the Telegram thumbnail as poster.
 - **Subtitles in any language.** Tracks are detected from the first bytes of each file. Missing
   ones are fetched online and embedded ones are extracted once, kept in the channel and reused.
   You pick your language with one setting.
-- **Web panel.** Add bots, change the channel, see the library, and follow the steps to open
-  Jellyfin from another network.
+- **Desktop app.** Add bots, change the channel, see the library, and follow the steps to open
+  Jellyfin from another network. It can also manage a service on another computer.
+- **Videos by bot.** Send a video to one of your bots with its TMDB id, and it is in the library in a
+  moment, ahead of everything that waits.
 
 **Optional extras** (all off by default)
 
@@ -178,7 +184,7 @@ A new language is a new `web/src/locales/<code>.json` file. The page only offers
 ## Requirements
 
 With the Quick start and **Automatic** setup you only need a Telegram account (your phone number).
-The list below is what Manual setup needs, and the setup page creates all of it for you otherwise.
+The list below is what Manual setup needs, and the app creates all of it for you otherwise.
 
 - A **private Telegram channel** that holds your videos
 - **One or more bots** from [@BotFather](https://t.me/BotFather). Every bot must be an **admin**
@@ -270,16 +276,12 @@ it from the same folder (or pass `-env /path/to/.env`).
 
 ## First run and setup
 
-### The easy way: the setup page
+### The easy way: the app
 
-1. Start the program with an empty folder:
-
-   ```shell
-   ./jellyfin-telegram          # Windows: .\jellyfin-telegram.exe
-   ```
-
-2. Open the address it prints. It looks like `http://127.0.0.1:8097/setup?code=...`, where the code
-   is one-time and different on every start. A browser tab usually opens by itself.
+1. Open **Jellyfin Telegram**. If the service is not on this computer yet, the app offers to install it.
+2. If the service runs on another computer, choose **Connect to another computer**. Type the address and
+   the code. The service prints both until the setup is done. The code stays the same after a restart. It is
+   also in the file `panel.code` next to `.env`, and in the app on that computer.
 3. Choose **Automatic** or **Manual**.
    - **Manual**: enter `api_id`, `api_hash`, the channel link and your bot tokens.
    - **Automatic**: sign in with your phone number (a code arrives in your Telegram app). If you
@@ -291,14 +293,14 @@ it from the same folder (or pass `-env /path/to/.env`).
      enter your own. Build with `-ldflags "-X github.com/Aryan-mor/jellyfin-telegram/internal/config.DefaultAPIID=... -X github.com/Aryan-mor/jellyfin-telegram/internal/config.DefaultAPIHash=..."`
      to ship one.
 
-   The page also asks **where to keep the files**: one folder, used for Jellyfin, Seerr, the stream
+   The app also asks **where to keep the files**: one folder, used for Jellyfin, Seerr, the stream
    cache, the sessions and the library (`data` and `library` are made inside it). It shows the free
    space and warns below 10 GB. Leave it as it is to keep them next to the program.
 
-   The page then checks every bot against the channel and writes `.env` for you.
+   The app then checks every bot against the channel and writes `.env` for you.
 4. Wait while it downloads Jellyfin 12.4, starts it, creates the libraries and signs in. The
    Jellyfin password is saved in `DATA_DIR/jellyfin/credentials.json`.
-5. After setup, `http://127.0.0.1:8097` is Jellyfin and `http://127.0.0.1:8097/panel` is the panel.
+5. After setup, `http://127.0.0.1:8097` is Jellyfin.
 
 Upload a video to the channel and within about a minute it is in your library.
 
@@ -335,22 +337,11 @@ Upload a video to the channel and within about a minute it is in your library.
    jellyfin-telegram serve
    ```
 
-## Using the panel
+## Using the app
 
-Open `http://127.0.0.1:8097/panel` on the machine that runs the service. The panel is plain HTTP,
-so it accepts sign-in from this computer or over Tailscale.
-
-The pages are a React app in `web/`. Building it writes `internal/webui/dist`, and that folder is
-embedded in the Go binary, so `go build` does not need Node. A commit rebuilds that folder when
-`web/` changed and adds it to the same commit. From the project folder:
-
-| Command | What it does |
-|---|---|
-| `npm run setup` | Installs the UI packages once |
-| `npm run restart` | Builds the UI, builds the program, stops the running one and starts the new one |
-| `npm run ui:dev` | Runs the UI with live reload (the program must be running) |
-| `npm run ui:build` | Builds the UI into `internal/webui/dist` |
-| `npm run check` | Type-checks and lints the UI, then runs `go vet` and `go test` |
+The app talks to the service over plain HTTP, so signing in to Telegram and creating channels or bots
+only works on the computer that runs the service, or over Tailscale. Closing the app does not stop the
+service.
 
 | Page | Use it to |
 |---|---|
@@ -362,8 +353,10 @@ embedded in the Go binary, so `go build` does not need Node. A commit rebuilds t
 | Home videos | Send videos from a folder on this computer |
 | Subtitles | Choose subtitle languages, in the order you want them |
 | Accounts | Sign in the Telegram user accounts used by Channels and Local files |
-| Bots | Create a bot here, or paste a token. A new bot connects on the next start |
+| Bots | Create a bot here, or paste a token. A new bot connects on the next start. Choose who may send videos to the bots |
+| Logs | See what the service did, and what went wrong |
 | API | Change `api_id` and `api_hash` |
+| Auto-add filter | Choose which films and series are added by themselves |
 | Direct files | Copy films and series from other Telegram channels |
 | News | Watch channels that post a bot link instead of the film |
 | Local files | Add folders of videos on this computer and upload what you choose |
@@ -373,6 +366,22 @@ embedded in the Go binary, so `go build` does not need Node. A commit rebuilds t
 Local files stays hidden until that feature is on. Direct files, News and Upload pace stay hidden
 until a Telegram account is signed in. Creating a mirror or a bot, and making a mirror public
 or private, only work from this computer or over Tailscale.
+
+## Sending a video to a bot
+
+1. Open a private chat with any of your bots and send it a video, or forward one.
+2. Send its TMDB id or its themoviedb.org link. You can also write that as the caption of the video.
+   - `603` or `https://www.themoviedb.org/movie/603` for a film
+   - `tv 1399 S01E02` for an episode
+3. When an id is both a film and a series, the bot asks which one you mean. For a series it asks for the
+   episode when you left it out.
+
+The video is copied into your channel and added at once, ahead of the videos that wait in the queue. To
+correct a wrong title, answer the video in the chat with the right id.
+
+Only the Telegram accounts signed in to the app may do this. Under **Bots** you can allow other people by
+username or user id. Everyone else gets no answer. A video whose copy has not finished when the service
+stops has to be sent again.
 
 ## Using your own Jellyfin
 
@@ -432,7 +441,8 @@ Every setting is explained inside [.env.example](.env.example). The ones you wil
 | `TELEGRAM_BOT_CONCURRENCY` | Parallel downloads per bot (default 4) |
 | `GATEWAY_LISTEN` | The one port served (default `0.0.0.0:8097`) |
 | `GATEWAY_PUBLIC_URL` | Needed only with your own Jellyfin |
-| `LIBRARY_DIR`, `DATA_DIR` | Where `.strm` files and the database, sessions, cache, Jellyfin and Seerr live. The setup page sets both from the one folder you pick. Changing them later does not move existing files |
+| `LIBRARY_DIR`, `DATA_DIR` | Where `.strm` files and the database, sessions, cache, Jellyfin and Seerr live. The setup sets both from the one folder you pick. Changing them later does not move existing files |
+| `BOT_ALLOW` | Usernames or user ids that may send videos to the bots, besides the signed-in accounts |
 | `CACHE_MAX_GB` | Block cache limit (default 4) |
 | `SYNC_INTERVAL_SECONDS` | How often to look for new channel messages (default 60) |
 | `SUBTITLE_LANGUAGE` | Your language code: `en`, `de`, `fr`, `fa`, `ja`, ... Empty turns subtitles off |
@@ -506,7 +516,7 @@ also deletes its archive. When Jellyfin runs in Docker or on another machine, se
 
 ### Seerr
 
-Tick it on the setup page, in the panel, or set `SEERR_MANAGED=true`. Seerr opens at `/seerr/` and
+Tick it in the setup, in the app, or set `SEERR_MANAGED=true`. Seerr opens at `/seerr/` and
 is signed in to your Jellyfin (use the same user). It needs no Docker. A request is not fetched
 by this program: it only starts the Telegram search described below, when that is turned on.
 
@@ -612,7 +622,7 @@ and erotic titles are dropped unless `TRENDING_ALLOW_ADULT=true`, and only title
 
 ### Local media
 
-Set `LOCAL_MEDIA_DIRS` or add folders in the panel. It lists your videos as films and series,
+Set `LOCAL_MEDIA_DIRS` or add folders in the app. It lists your videos as films and series,
 uploads the ones you pick to the channel, and can delete the local copy once the channel holds it
 and Jellyfin has read it from there. Nothing is uploaded or deleted until you press a button.
 
@@ -658,6 +668,18 @@ go test -tags e2e -v -timeout 15m ./test/e2e
 
 The end-to-end test needs Docker and ffmpeg. It runs a real Jellyfin against the real service,
 with only Telegram replaced by a fake that counts reads.
+
+The desktop app is an Electron and React project in [`desktop/`](desktop). It needs Node 24 and pnpm.
+From the project folder:
+
+| Command | What it does |
+|---|---|
+| `pnpm run setup` | Installs the packages of the app once |
+| `pnpm desktop:mock` | Opens the app against made-up data. No service or Telegram account is touched |
+| `pnpm desktop:dev` | Opens the app against the service on this computer |
+| `pnpm desktop:package` | Builds the installer for this system into `desktop/dist` |
+| `pnpm run restart` | Builds the service, stops the running one and starts the new one |
+| `pnpm run check` | Checks and tests the app, then runs `go vet` and `go test` |
 
 See [docs/architecture.md](docs/architecture.md) for the design and the measured Jellyfin
 behaviour.

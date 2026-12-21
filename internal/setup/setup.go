@@ -1,12 +1,10 @@
-// Package setup is the page a new user sees on first run. It asks only for what cannot be worked
-// out: the Telegram details and a language. Everything else happens by itself.
+// Package setup is the API behind the first-run screens of the desktop app. They ask only for what
+// cannot be worked out: the Telegram details and a language. Everything else happens by itself.
 package setup
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,9 +16,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Aryan-mor/jellyfin-telegram/internal/access"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/config"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/lang"
-	"github.com/Aryan-mor/jellyfin-telegram/internal/webui"
 )
 
 // Values is what the form submits.
@@ -90,11 +88,13 @@ type Status struct {
 // statusResponse is what the page polls: the status and the log so far.
 type statusResponse struct {
 	Status
-	Log []string `json:"log"`
+	// Waiting is true until the form is saved, so the app knows to show the form again.
+	Waiting bool     `json:"waiting"`
+	Log     []string `json:"log"`
 }
 
-// Wizard serves the page. Every request must carry a code printed on this machine's console. The
-// form takes Telegram secrets, and the port may be reachable by others on the network.
+// Wizard serves the setup. Every request must carry the code. The form takes Telegram secrets, and
+// the port may be reachable by others on the network.
 type Wizard struct {
 	code   string
 	env    string
@@ -116,6 +116,9 @@ type Wizard struct {
 
 	// DefaultFolder is where files go when the person does not choose. Set it before Handler.
 	DefaultFolder string
+
+	// First says that this start has no settings yet. Set it before Waiting.
+	First bool
 }
 
 // Mounter adds endpoints to a page, behind that page's code check.
@@ -125,11 +128,20 @@ type Mounter interface {
 
 // New returns a Wizard that writes to the settings file at envPath.
 func New(envPath string, verify Verifier) (*Wizard, error) {
-	raw := make([]byte, 16)
-	if _, err := rand.Read(raw); err != nil {
+	code, err := access.Code(envPath)
+	if err != nil {
 		return nil, err
 	}
-	return &Wizard{code: hex.EncodeToString(raw), env: envPath, verify: verify, saved: make(chan struct{})}, nil
+	return &Wizard{code: code, env: envPath, verify: verify, saved: make(chan struct{})}, nil
+}
+
+// Session answers the desktop app on this computer, in every phase of a start.
+func (w *Wizard) Session() http.HandlerFunc {
+	return access.Session(w.code, func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.First && !w.status.Ready
+	})
 }
 
 // Code returns the secret that opens the page.
@@ -137,6 +149,15 @@ func (w *Wizard) Code() string { return w.code }
 
 // Saved is closed once the user has saved working values.
 func (w *Wizard) Saved() <-chan struct{} { return w.saved }
+
+func (w *Wizard) isSaved() bool {
+	select {
+	case <-w.saved:
+		return true
+	default:
+		return false
+	}
+}
 
 // Notify calls fn for every later status, and once with the status already stored.
 func (w *Wizard) Notify(fn func(Status)) {
@@ -194,20 +215,15 @@ func (w *Wizard) SetStatus(s Status) {
 // Handler serves the page and its API.
 func (w *Wizard) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /setup", w.guard(func(rw http.ResponseWriter, _ *http.Request) {
-		rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-		rw.Header().Set("Cache-Control", "no-store")
-		_, _ = rw.Write(webui.Page("setup.html", ""))
-	}))
+	mux.HandleFunc("GET /setup", access.Page)
 	w.autoRoutes(mux)
 	mux.HandleFunc("POST /setup/folder", w.guard(w.handleFolder))
 	mux.HandleFunc("GET /setup/folder", w.guard(w.handleFolderDefault))
-	mux.HandleFunc("GET /setup/folder/browse", w.guard(w.handleBrowse))
 	mux.HandleFunc("POST /setup/verify", w.guard(w.handleVerify))
 	mux.HandleFunc("POST /setup/save", w.guard(w.handleSave))
 	mux.HandleFunc("GET /setup/status", w.guard(func(rw http.ResponseWriter, _ *http.Request) {
 		w.mu.Lock()
-		out := statusResponse{Status: w.status, Log: append([]string(nil), w.log...)}
+		out := statusResponse{Status: w.status, Waiting: w.First && !w.isSaved(), Log: append([]string(nil), w.log...)}
 		w.mu.Unlock()
 		writeJSON(rw, http.StatusOK, out)
 	}))
@@ -218,23 +234,23 @@ func (w *Wizard) Handler() http.Handler {
 }
 
 // Waiting serves the setup paths and tells anyone else to come back, while nothing else is up yet.
-// The panel is the exception. A restart leaves it open on the previous page, and that page treats
-// any failed poll as "Something went wrong" even though the new version is already installed.
-// Quiet successful answers let that page reload itself instead of showing an error. Those answers
-// set starting, so the page waits instead of treating the empty reply as a server with no accounts.
+// The panel is the exception. A restart leaves the desktop app open, and a failed poll there means
+// "Something went wrong". The quiet answers set starting, so the app waits instead of treating the
+// empty reply as a server with no accounts.
 func (w *Wizard) Waiting() http.Handler {
-	setup := w.Handler()
+	setup, session := w.Handler(), w.Session()
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == access.SessionPath {
+			session(rw, r)
+			return
+		}
 		if r.URL.Path == "/setup" || strings.HasPrefix(r.URL.Path, "/setup/") {
 			setup.ServeHTTP(rw, r)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/ui/") {
-			webui.Assets().ServeHTTP(rw, r)
-			return
-		}
+
 		if r.Method == http.MethodGet && (r.URL.Path == "/panel" || strings.HasPrefix(r.URL.Path, "/panel/")) {
-			w.serveWaitingPanel(rw, r)
+			serveWaitingPanel(rw, r)
 			return
 		}
 		writeJSON(rw, http.StatusServiceUnavailable, map[string]string{
@@ -243,47 +259,30 @@ func (w *Wizard) Waiting() http.Handler {
 	})
 }
 
-func (w *Wizard) serveWaitingPanel(rw http.ResponseWriter, r *http.Request) {
+func serveWaitingPanel(rw http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
+	case "/panel":
+		access.Page(rw, r)
 	case "/panel/state":
 		writeJSON(rw, http.StatusOK, map[string]any{
 			"starting":   true,
 			"channel_id": 0, "language": "", "bots": []any{}, "addresses": []any{}, "accounts": []any{},
-			"seerr": false, "fladder": false, "telegram_search": false, "local": false, "sources": false,
+			"seerr": false, "telegram_search": false, "local": false, "sources": false, "senders": []string{},
 		})
-		return
 	case "/panel/jobs":
 		writeJSON(rw, http.StatusOK, map[string]any{"running": false, "progress": []any{}})
-		return
 	case "/panel/update":
 		writeJSON(rw, http.StatusOK, map[string]any{"available": false})
-		return
+	default:
+		writeJSON(rw, http.StatusOK, map[string]any{})
 	}
-	document := r.Header.Get("Sec-Fetch-Dest") == "document" || r.Header.Get("Sec-Fetch-Mode") == "navigate" || strings.Contains(r.Header.Get("Accept"), "text/html")
-	if document {
-		codeOK := subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("code")), []byte(w.code)) == 1
-		host, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			host = r.RemoteAddr
-		}
-		ip := net.ParseIP(host)
-		if !codeOK && (ip == nil || !ip.IsLoopback()) {
-			writeJSON(rw, http.StatusForbidden, map[string]string{"error": "Open the panel from this computer."})
-			return
-		}
-		rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-		rw.Header().Set("Cache-Control", "no-store")
-		_, _ = rw.Write(webui.Page("panel.html", w.Code()))
-		return
-	}
-	writeJSON(rw, http.StatusOK, map[string]any{})
 }
 
 func (w *Wizard) guard(next http.HandlerFunc) http.HandlerFunc {
 	return func(rw http.ResponseWriter, r *http.Request) {
 		code := r.URL.Query().Get("code")
 		if subtle.ConstantTimeCompare([]byte(code), []byte(w.code)) != 1 {
-			http.Error(rw, "Open the full address printed on the console of this program.", http.StatusForbidden)
+			http.Error(rw, "The code is not right. Open the desktop app on the computer where the service runs.", http.StatusForbidden)
 			return
 		}
 		next(rw, r)

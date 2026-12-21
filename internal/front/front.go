@@ -1,4 +1,4 @@
-// Package front serves everything from one port: the streams, the setup page and Jellyfin. One
+// Package front serves everything from one port: the streams, the settings API and Jellyfin. One
 // port means one address to remember, and one thing to expose when using it away from home.
 package front
 
@@ -36,12 +36,10 @@ func (s *Switch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 type Options struct {
 	// Gateway serves streams and health checks.
 	Gateway http.Handler
-	// Setup serves the setup page. It may be nil.
+	// Setup serves the setup API. It may be nil.
 	Setup http.Handler
-	// Panel serves the settings page. It may be nil.
+	// Panel serves the settings API. It may be nil.
 	Panel http.Handler
-	// UI serves the built panel and setup scripts. It may be nil.
-	UI http.Handler
 	// Jellyfin is the server behind this one. Nil serves streams only.
 	Jellyfin *url.URL
 	// Seerr is the request app, served under /seerr/. Nil leaves that path to Jellyfin.
@@ -73,9 +71,7 @@ func Handler(o Options) http.Handler {
 		mux.Handle("/panel", o.Panel)
 		mux.Handle("/panel/", o.Panel)
 	}
-	if o.UI != nil {
-		mux.Handle("/ui/", o.UI)
-	}
+
 	if o.Seerr != nil {
 		proxy := seerrGate(o.SeerrState, seerrProxy(o.Seerr))
 		mux.Handle("/seerr/", proxy)

@@ -33,6 +33,14 @@ Jellyfin is managed or your own, and the output of `jellyfin-telegram check` (re
    go test -tags e2e -v -timeout 15m ./test/e2e   # needs Docker and ffmpeg
    ```
 
+4. For the desktop app, install Node 24 and pnpm, then:
+
+   ```shell
+   pnpm run setup
+   pnpm desktop:mock     # opens the app against made-up data
+   pnpm desktop:check    # lint, types, format and tests
+   ```
+
 Read [docs/architecture.md](docs/architecture.md) before larger changes.
 
 ## Branch naming
@@ -50,7 +58,7 @@ checked automatically by the `pr-title` workflow. Allowed types: `feat`, `fix`, 
 `refactor`, `test`, `chore`, `perf`, `ci`. A scope is optional.
 
 ```text
-feat: add bot health check to the panel
+feat: add bot health check to the app
 fix(gateway): handle range requests past end of file
 docs: explain Tailscale setup
 ```
@@ -62,6 +70,7 @@ PRs are squash-merged, so the title becomes the commit message on `main`.
 1. Fork the repository and create a branch as described above.
 2. Keep changes focused; one topic per pull request.
 3. Run `gofmt -l .` (it should print nothing), `go vet ./...`, `go build ./...` and `go test ./...`.
+   For a change in `desktop/`, run `pnpm desktop:check`.
 4. Add or update tests for behaviour you change.
 5. Update `README.md` and `.env.example` when you add or change a setting.
 6. Fill in every section of the pull request template.

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>jellyfin-telegram</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      body {
+        max-width: 34rem;
+        margin: 15vh auto;
+        padding: 0 1.25rem;
+        font: 16px/1.6 system-ui, sans-serif;
+      }
+      h1 {
+        font-size: 1.25rem;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>jellyfin-telegram is running</h1>
+    <p>The settings are in the desktop app now. Open <b>Jellyfin Telegram</b> on this computer.</p>
+    {{- if .Release}}
+    <p>No app yet? Download it for:</p>
+    <ul>
+      <li><a href="{{.Release}}/jellyfin-telegram-desktop-windows-x64.exe">Windows</a></li>
+      <li><a href="{{.Release}}/jellyfin-telegram-desktop-linux-x86_64.AppImage">Linux, a normal PC</a></li>
+      <li><a href="{{.Release}}/jellyfin-telegram-desktop-linux-arm64.AppImage">Linux, ARM64</a></li>
+    </ul>
+    {{- else}}
+    <p>No app yet? <a href="{{.Releases}}">Download it from the releases page</a>.</p>
+    {{- end}}
+    <p>To watch, open <a href="/">Jellyfin</a>.</p>
+  </body>
+</html>

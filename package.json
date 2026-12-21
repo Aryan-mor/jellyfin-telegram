@@ -1,17 +1,17 @@
 {
   "name": "jellyfin-telegram",
   "private": true,
-  "description": "Shortcuts for building and running jellyfin-telegram. The program itself is Go; the panel UI lives in web/.",
+  "description": "Shortcuts for building and running jellyfin-telegram. The service is Go; the desktop app lives in desktop/.",
   "scripts": {
-    "setup": "pnpm --dir web install && node scripts/install-git-hooks.mjs",
-    "ui:dev": "pnpm --dir web dev",
-    "ui:setup": "pnpm --dir web exec vite --open /ui/setup.html",
-    "install:dev": "pnpm run ui:build && powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/install-dev.ps1",
-    "ui:build": "pnpm --dir web build",
-    "ui:check": "pnpm --dir web exec tsc -p tsconfig.app.json --noEmit && pnpm --dir web exec oxlint",
-    "restart": "pnpm run ui:build && powershell -NoProfile -ExecutionPolicy Bypass -File ./restart.ps1 -Build",
+    "setup": "pnpm --dir desktop install",
+    "desktop:dev": "pnpm --dir desktop dev",
+    "desktop:mock": "pnpm --dir desktop dev:mock",
+    "desktop:check": "pnpm --dir desktop check",
+    "desktop:package": "pnpm --dir desktop package",
+    "install:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/install-dev.ps1",
+    "restart": "powershell -NoProfile -ExecutionPolicy Bypass -File ./restart.ps1 -Build",
     "test": "go vet ./... && go test ./...",
-    "check": "pnpm run ui:check && pnpm run test",
+    "check": "pnpm run desktop:check && pnpm run test",
     "release:stable": "node scripts/release.mjs stable",
     "release:nightly": "node scripts/release.mjs nightly"
   }

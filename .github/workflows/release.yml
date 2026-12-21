@@ -39,19 +39,6 @@ jobs:
           - { goos: linux, goarch: arm64 }
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-      - name: build panel ui
-        working-directory: web
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm build
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -88,8 +75,45 @@ jobs:
           name: build-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/*
 
+  desktop:
+    name: desktop ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ github.event.inputs.version }}
+    strategy:
+      matrix:
+        # Each installer is built on its own system, because the packager runs programs made for it.
+        include:
+          - { name: windows-x64, runner: windows-latest, target: --win --x64 }
+          - { name: linux-x64, runner: ubuntu-latest, target: --linux --x64 }
+          - { name: linux-arm64, runner: ubuntu-24.04-arm, target: --linux --arm64 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: desktop/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+      - name: install
+        working-directory: desktop
+        run: pnpm install --frozen-lockfile
+      - name: package
+        working-directory: desktop
+        shell: bash
+        run: pnpm package ${{ matrix.target }} -c.extraMetadata.version="$VERSION"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.name }}
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.AppImage
+          if-no-files-found: error
+
   publish:
-    needs: build
+    needs: [build, desktop]
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ github.event.inputs.version }}

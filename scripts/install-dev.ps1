@@ -59,4 +59,4 @@ Register-ScheduledTask -TaskName $task -Action $action -Trigger $trigger -Settin
 Write-Host "starting $installed"
 Start-Process -FilePath $installed -ArgumentList 'serve' -WorkingDirectory $dir -WindowStyle Hidden
 Write-Host 'Installed. Settings were kept.'
-Write-Host 'Panel: http://127.0.0.1:8097/panel'
+Write-Host 'Settings: open the Jellyfin Telegram app, or run: pnpm desktop:dev'

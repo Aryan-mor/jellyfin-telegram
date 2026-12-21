@@ -98,7 +98,7 @@ func (h *groupHub) Retry(ctx context.Context) (string, error) {
 	if idx != nil {
 		idx.SetSigned(indexer.Signed{Allow: svc.Check.Allow})
 	}
-	h.log.Info("shared library started from the panel")
+	h.log.Info("shared library started from the app")
 	return "Started.", nil
 }
 

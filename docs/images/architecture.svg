@@ -8,7 +8,7 @@
     <rect x="410" y="120" width="280" height="150" rx="14" fill="#ede9fe" stroke="#7c3aed" stroke-width="2"/>
     <text x="550" y="165" font-weight="700" fill="#3b0764">jellyfin-telegram</text>
     <text x="550" y="192" font-size="15" fill="#334155">indexer &#183; block cache &#183; gateway</text>
-    <text x="550" y="216" font-size="15" fill="#334155">setup page &#183; panel &#183; subtitles</text>
+    <text x="550" y="216" font-size="15" fill="#334155">settings API &#183; subtitles</text>
     <text x="550" y="240" font-size="15" fill="#334155">port 8097</text>
     <rect x="850" y="140" width="220" height="110" rx="14" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
     <text x="960" y="185" font-weight="700" fill="#14532d">Jellyfin + clients</text>

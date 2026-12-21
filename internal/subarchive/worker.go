@@ -126,7 +126,7 @@ func (w *Worker) kept(files []media.File) []media.File {
 	}
 	out := make([]media.File, 0, len(files))
 	for _, f := range files {
-		if sel.KeepsSize(f.FileName, f.Caption, f.MIME, f.Width, f.Height) {
+		if sel.KeepsFile(f) {
 			out = append(out, f)
 		}
 	}
@@ -148,7 +148,7 @@ func (w *Worker) Verify(ctx context.Context) error {
 		return err
 	}
 	for _, f := range done {
-		if !indexqual.LoadKeepsSize(w.Settings, f.FileName, f.Caption, f.MIME, f.Width, f.Height) {
+		if !indexqual.LoadKeepsFile(w.Settings, f) {
 			continue
 		}
 		match, ok := index.Locate(f)

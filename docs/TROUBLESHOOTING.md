@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start here when the install or the setup page does not work. Find the message or symptom, then do
+Start here when the install or the setup does not work. Find the message or symptom, then do
 what it says. If nothing helps, see [Still stuck](#still-stuck) at the end.
 
 Where things are, if you used the installer:
@@ -11,7 +11,7 @@ Where things are, if you used the installer:
 | Settings | `.env` in that folder | `.env` in that folder |
 | Log (send the last lines) | `data\jellyfin-telegram.log` | `data/jellyfin-telegram.log` |
 | Data, sessions, Jellyfin | `data\` in that folder | `data/` in that folder |
-| Panel | `http://127.0.0.1:8097/panel` | `http://127.0.0.1:8097/panel` |
+| Settings | The **Jellyfin Telegram** app | The **Jellyfin Telegram** app |
 
 ## Install problems
 
@@ -39,32 +39,40 @@ exclusions, and run the installer again. You can compare the file with `SHA256SU
 **Linux: "Unsupported CPU".**
 Builds exist for x86-64 (`amd64`) and ARM64 (`arm64`) only.
 
-**Linux: no address is printed, or the service does not start.**
+**Linux: the service does not start.**
 Run `journalctl --user -u jellyfin-telegram -n 50` and read the last lines. If systemd is not
-available for your user, run `~/jellyfin-telegram/jellyfin-telegram` in a terminal instead. It
-prints the setup address.
+available for your user, run `~/jellyfin-telegram/jellyfin-telegram` in a terminal instead.
 
-## The setup page does not open
+**Linux: the app does not open.**
+Start it in a terminal to read the error: `~/jellyfin-telegram/jellyfin-telegram-desktop.AppImage`. If it
+names FUSE, install `libfuse2` (Ubuntu 24.04: `libfuse2t64`), or start it with
+`--appimage-extract-and-run`. If it names the sandbox, start it with `--no-sandbox`.
 
-- Open the address by hand. In a terminal, go to the program folder and run the program; it prints
-  `http://127.0.0.1:8097/setup?code=...`. The code changes on every start, so use the newest one.
+## The app does not reach the service
+
+- **"The service does not answer."** Press **Start the service**. If nothing changes after a minute, read
+  the last lines of `data/jellyfin-telegram.log` in the program folder.
+- **"The service needs an update."** The service is older than the app. Press **Update the service**, or
+  run the install command from the README again.
+- **"The code is not right any more."** Copy the code again in the app on the computer that runs the
+  service, or read it in the file `panel.code` next to `.env`.
 - **"cannot serve on ...: address already in use".** Another program uses port 8097, or
   jellyfin-telegram is already running (check the Task Manager or `ps`). Stop the other one, or
   put `GATEWAY_LISTEN=0.0.0.0:8100` in `.env` to use another port.
-- **The page is blank or says 403.** Open `/setup` from the same computer that runs the program,
-  and use the full address with `?code=`. Setup is refused from other machines on purpose.
+- **Signing in or creating a channel is refused.** Do that in the app on the computer that runs the
+  service, or over Tailscale. Other computers are refused on purpose.
 - **A firewall question appears.** Allow it on private networks. It is only needed to open
   Jellyfin from your phone or TV.
 
 ## Signing in with your phone number
 
 **"this build has no built-in api_id. Open Advanced and enter yours".**
-This build was made without the shared Telegram app. Open **Advanced** on the setup page and enter
+This build was made without the shared Telegram app. Open **Advanced** in the app and enter
 your own `api_id` and `api_hash`:
 
 1. Go to [my.telegram.org](https://my.telegram.org) and sign in with your phone number.
 2. Open **API development tools** and create an app (any name).
-3. Copy the `api_id` (a number) and `api_hash` (letters and digits) into the setup page.
+3. Copy the `api_id` (a number) and `api_hash` (letters and digits) into the app.
 
 If my.telegram.org shows only "ERROR", wait a few minutes and try again, try another network or
 turn off a VPN. This is a Telegram-side problem that is usually temporary.
@@ -83,11 +91,11 @@ That is your Telegram two-step verification password, not the code.
 
 **"Telegram allows 20 bots on one account, and this one is full".**
 Delete bots you do not use in [@BotFather](https://t.me/BotFather) (`/mybots`), or give the
-setup page a link to one message in a channel whose bots are already admins.
+setup a link to one message in a channel whose bots are already admins.
 
 **"@BotFather did not answer" or "did not give a token".**
 Try again in a minute. If it keeps failing, create the bots by hand with `/newbot` in BotFather and
-use the **Manual** option on the setup page.
+use the **Manual** option in the setup.
 
 **"this Telegram account already has as many public channels as Telegram allows".**
 Make one of your public channels private, or keep the new channel private.
@@ -107,7 +115,7 @@ the existing-Jellyfin option in setup (it needs the address and an API key), or 
 The Jellyfin download was damaged on the way. Run again; if it repeats, your network or proxy is
 changing the file.
 
-**A bot is marked red in the panel.**
+**A bot is marked red in the app.**
 Open the channel in Telegram, go to *Administrators* and make sure the bot is an admin that can
 post messages.
 
@@ -116,7 +124,7 @@ Wait a minute: the library is updated about once a minute. Then check that the f
 (not a photo) and that Jellyfin has finished its first scan.
 
 **Playback stutters or does not start.**
-More bots give more speed. Add bots in the panel under **Bots**. A slow home connection is also
+More bots give more speed. Add bots in the app under **Bots**. A slow home connection is also
 a common cause.
 
 ## Start again from zero
@@ -127,13 +135,13 @@ This removes your settings and sign-in, not the videos in your Telegram channel.
    `systemctl --user stop jellyfin-telegram`).
 2. In the program folder, delete `.env` and the `data` folder (and `library` if you want a fresh
    library).
-3. Start the program. The setup page comes back.
+3. Open the app and start the service. The setup comes back.
 
 ## Update or remove
 
 - **Update:** run the install command from the README again. Settings and library are kept.
 - **Remove on Windows:** delete the program folder, the `jellyfin-telegram` task in Task Scheduler,
-  and the `jellyfin-telegram panel` shortcuts on the Desktop and in the Start menu.
+  and **Jellyfin Telegram** in *Settings > Apps*.
 - **Remove on Linux:** `systemctl --user disable --now jellyfin-telegram`, then delete
   `~/jellyfin-telegram`, `~/.config/systemd/user/jellyfin-telegram.service` and the
   `jellyfin-telegram.desktop` files.
@@ -142,7 +150,7 @@ This removes your settings and sign-in, not the videos in your Telegram channel.
 
 Open an [issue](https://github.com/Aryan-mor/jellyfin-telegram/issues) and include:
 
-- your system (Windows or Linux, and the version) and the program version shown in the panel,
+- your system (Windows or Linux, and the version) and the program version shown in the app,
 - the exact message you saw, and what you clicked just before,
 - the last lines of the log, `data/jellyfin-telegram.log` in the program folder.
 

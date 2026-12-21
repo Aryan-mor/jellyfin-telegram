@@ -10,12 +10,12 @@ import (
 // Pace is how fast one session may send, and when it must rest.
 // These numbers are cautious guesses. Telegram publishes no official cap.
 type Pace struct {
-	MBPerSec        int
-	RestMinutes     int
-	LongEveryGB     int
-	LongRestMinutes int
-	DailyGB         int
-	Hours           string
+	MBPerSec        int    `json:"mb_per_sec"`
+	RestMinutes     int    `json:"rest_minutes"`
+	LongEveryGB     int    `json:"long_every_gb"`
+	LongRestMinutes int    `json:"long_rest_minutes"`
+	DailyGB         int    `json:"daily_gb"`
+	Hours           string `json:"hours"`
 }
 
 // Validate refuses a value that would be written to the settings file and stop the next start.

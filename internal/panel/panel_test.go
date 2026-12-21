@@ -14,7 +14,6 @@ import (
 	"github.com/Aryan-mor/jellyfin-telegram/internal/config"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/hold"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/setup"
-	"github.com/Aryan-mor/jellyfin-telegram/internal/webui"
 )
 
 const envFile = `TELEGRAM_API_ID=12345
@@ -42,76 +41,28 @@ func serve(t *testing.T, verify setup.Verifier, same func(int64) error) (*httpte
 	return srv, path
 }
 
-func TestPageRoutesSurviveRefresh(t *testing.T) {
+func TestEveryAnswerNeedsTheCode(t *testing.T) {
 	srv, _ := serve(t, nil, nil)
-	res, err := http.Get(srv.URL + "/panel/bots")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("this computer /panel/bots: %d", res.StatusCode)
-	}
-	body, _ := io.ReadAll(res.Body)
-	if !strings.Contains(string(body), "<div id=\"root\">") && !strings.Contains(string(body), "id=\"root\"") {
-		t.Fatalf("page was not HTML: %s", body)
-	}
-	away := httptest.NewRequest(http.MethodGet, "/panel/bots", nil)
-	away.RemoteAddr = "203.0.113.8:4000"
-	rec := httptest.NewRecorder()
-	srv.Config.Handler.ServeHTTP(rec, away)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("other computer: %d", rec.Code)
-	}
-	with := httptest.NewRequest(http.MethodGet, "/panel/channel/mirrors?code=secret", nil)
-	with.RemoteAddr = "203.0.113.8:4000"
-	rec = httptest.NewRecorder()
-	srv.Config.Handler.ServeHTTP(rec, with)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "root") {
-		t.Fatalf("coded page: %d %s", rec.Code, rec.Body.String())
-	}
-	// Same path as a screen, but a fetch still gets JSON, not the page.
-	api := httptest.NewRequest(http.MethodGet, "/panel/local?code=secret", nil)
-	api.RemoteAddr = "203.0.113.8:4000"
-	api.Header.Set("Accept", "*/*")
-	rec = httptest.NewRecorder()
-	srv.Config.Handler.ServeHTTP(rec, api)
-	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Header().Get("Content-Type"), "json") {
-		t.Fatalf("api list: %d %s %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
-	}
-	doc := httptest.NewRequest(http.MethodGet, "/panel/local", nil)
-	doc.RemoteAddr = "127.0.0.1:9"
-	doc.Header.Set("Accept", "text/html,application/xhtml+xml")
-	rec = httptest.NewRecorder()
-	srv.Config.Handler.ServeHTTP(rec, doc)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Type"), "text/html") {
-		t.Fatalf("document /panel/local: %d %s", rec.Code, rec.Header().Get("Content-Type"))
-	}
-}
-
-func TestPageRequiresTheConsoleCode(t *testing.T) {
-	srv, _ := serve(t, nil, nil)
-	res, err := http.Get(srv.URL + "/panel")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("this computer: status %d", res.StatusCode)
-	}
-	away := httptest.NewRequest(http.MethodGet, "/panel", nil)
-	away.RemoteAddr = "203.0.113.8:4000"
-	rec := httptest.NewRecorder()
-	srv.Config.Handler.ServeHTTP(rec, away)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("other computer: status %d", rec.Code)
-	}
-	post := httptest.NewRequest(http.MethodPost, "/panel/bots", strings.NewReader(`{"add":"1:x"}`))
-	post.RemoteAddr = "127.0.0.1:9"
-	rec = httptest.NewRecorder()
-	srv.Config.Handler.ServeHTTP(rec, post)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("post without code: status %d", rec.Code)
+	for _, c := range []struct {
+		method, path string
+		status       int
+	}{
+		{http.MethodGet, "/panel", http.StatusOK},
+		{http.MethodGet, "/panel/state", http.StatusForbidden},
+		{http.MethodGet, "/panel/state?code=wrong", http.StatusForbidden},
+		{http.MethodPost, "/panel/bots", http.StatusForbidden},
+		{http.MethodGet, "/panel/no-such-thing?code=secret", http.StatusNotFound},
+	} {
+		req := httptest.NewRequest(c.method, c.path, strings.NewReader(`{"add":"1:x"}`))
+		req.RemoteAddr = "127.0.0.1:9"
+		rec := httptest.NewRecorder()
+		srv.Config.Handler.ServeHTTP(rec, req)
+		if rec.Code != c.status {
+			t.Errorf("%s %s: status %d, want %d", c.method, c.path, rec.Code, c.status)
+		}
+		if strings.Contains(rec.Body.String(), "secret") {
+			t.Errorf("%s %s gave out the code", c.method, c.path)
+		}
 	}
 }
 
@@ -135,19 +86,6 @@ func TestStateHidesTokensAndMarksTailscale(t *testing.T) {
 	}
 	if body["channel_title"] != "Films" {
 		t.Fatalf("channel_title = %v", body["channel_title"])
-	}
-	page, err := http.Get(srv.URL + "/panel?code=secret")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer page.Body.Close()
-	html, _ := io.ReadAll(page.Body)
-	text := string(html)
-	if !strings.Contains(text, "secret") || strings.Contains(text, "__PANEL_CODE__") {
-		t.Fatalf("the access code was not injected: %s", text)
-	}
-	if !strings.Contains(text, "/ui/") {
-		t.Fatalf("page does not load the built UI: %s", text)
 	}
 }
 
@@ -357,15 +295,6 @@ func TestATunnelOnThisMachineIsNotTrusted(t *testing.T) {
 	}
 }
 
-func TestPageHasTheThreeStepSignInModal(t *testing.T) {
-	text := webui.Source()
-	for _, want := range []string{"Your Telegram phone number", "Enter the code", "Two-step verification", "Add account"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("the page lacks %s", want)
-		}
-	}
-}
-
 func TestStateListsHowToSignInToEachApp(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".env")
 	if err := os.WriteFile(path, []byte(envFile), 0o600); err != nil {
@@ -384,9 +313,6 @@ func TestStateListsHowToSignInToEachApp(t *testing.T) {
 	}
 	if len(got.Accounts) != 1 || got.Accounts[0].User != "admin" || got.Accounts[0].Password != "pw" {
 		t.Fatalf("accounts %+v", got.Accounts)
-	}
-	if !strings.Contains(webui.Source(), "Sign in details") {
-		t.Error("the page has no Sign in details page")
 	}
 }
 
@@ -450,15 +376,6 @@ func TestLocalFilesTab(t *testing.T) {
 	}
 }
 
-func TestPageHasTheLocalFilesTab(t *testing.T) {
-	text := webui.Source()
-	for _, want := range []string{"Local files", "Upload everything that is only here", "Delete every local copy that is in Telegram", "/panel/local/"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("the page lacks %s", want)
-		}
-	}
-}
-
 func TestChannelsTab(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".env")
 	if err := os.WriteFile(path, []byte(envFile), 0o600); err != nil {
@@ -508,18 +425,6 @@ func TestChannelsTab(t *testing.T) {
 	}
 	if rec := call(http.MethodPost, "/panel/sources/add", `{}`); rec.Code != http.StatusForbidden {
 		t.Fatalf("post without the code: %d", rec.Code)
-	}
-}
-
-func TestPageHasTheChannelsAndProviderTabs(t *testing.T) {
-	text := webui.Source()
-	for _, want := range []string{"Direct files", "News channels", "@id_bot", "@getidsbot", "/panel/sources/", "Telegram account", "General video", "Create mirror", "Subtitles", "Tailscale", "Add a bot", "/newbot", "does not offer a public ID", "You're using the default. Replace it here if you want your own."} {
-		if !strings.Contains(text, want) {
-			t.Errorf("the page lacks %s", want)
-		}
-	}
-	if strings.Contains(text, "Coming soon") || strings.Contains(text, "Bot provider") {
-		t.Error("the bot provider tab is still in the page")
 	}
 }
 
@@ -719,5 +624,36 @@ func TestIndexQualitySetting(t *testing.T) {
 	raw, err = os.ReadFile(path)
 	if err != nil || !strings.Contains(string(raw), "INDEX_QUALITIES=") || strings.Contains(string(raw), "INDEX_QUALITIES=1080") {
 		t.Fatalf("cleared: %v %s", err, raw)
+	}
+}
+
+func TestSendersSetting(t *testing.T) {
+	srv, path := serve(t, nil, nil)
+	save := func(body string) int {
+		t.Helper()
+		res, err := http.Post(srv.URL+"/panel/senders?code=secret", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	if got := save(`{"senders":["not a name"]}`); got != http.StatusBadRequest {
+		t.Fatalf("bad name: %d", got)
+	}
+	if got := save(`{"senders":["@Sam_One","12345"]}`); got != http.StatusOK {
+		t.Fatalf("save: %d", got)
+	}
+	if raw, err := os.ReadFile(path); err != nil || !strings.Contains(string(raw), "BOT_ALLOW=@sam_one,12345") {
+		t.Fatalf("file: %v %s", err, raw)
+	}
+	res, err := http.Get(srv.URL + "/panel/state?code=secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if !strings.Contains(string(body), `"senders":["@sam_one","12345"]`) {
+		t.Fatalf("state: %s", body)
 	}
 }

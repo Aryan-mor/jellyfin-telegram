@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/joho/godotenv"
+
+	"github.com/Aryan-mor/jellyfin-telegram/internal/media"
 )
 
 // Key is the settings file entry. A comma separated list of ids. Empty means all.
@@ -142,17 +144,14 @@ func (s Set) KeepsSize(fileName, caption, mime string, width, height int) bool {
 	return s.AllowsSize(fileName, caption, width, height)
 }
 
-// LoadKeeps reads the settings file and applies Keeps. A missing path keeps every file.
-func LoadKeeps(envPath, fileName, caption, mime string) bool {
-	return LoadKeepsSize(envPath, fileName, caption, mime, 0, 0)
+// KeepsFile is KeepsSize for a file in the library. A file a person sent by hand is always kept.
+func (s Set) KeepsFile(f media.File) bool {
+	return f.Kept || s.KeepsSize(f.FileName, f.Caption, f.MIME, f.Width, f.Height)
 }
 
-// LoadKeepsSize is LoadKeeps with a known picture size.
-func LoadKeepsSize(envPath, fileName, caption, mime string, width, height int) bool {
-	if envPath == "" {
-		return true
-	}
-	return Load(envPath).KeepsSize(fileName, caption, mime, width, height)
+// LoadKeepsFile reads the settings file and applies KeepsFile. A missing path keeps every file.
+func LoadKeepsFile(envPath string, f media.File) bool {
+	return envPath == "" || Load(envPath).KeepsFile(f)
 }
 
 func musicFile(mime, name string) bool {

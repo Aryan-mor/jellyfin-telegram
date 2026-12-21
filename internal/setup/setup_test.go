@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/joho/godotenv"
+
+	"github.com/Aryan-mor/jellyfin-telegram/internal/access"
 )
 
 var good = Values{
@@ -50,7 +52,7 @@ func post(t *testing.T, url string, v Values) *http.Response {
 
 func TestEveryRouteNeedsTheCode(t *testing.T) {
 	w, srv, env := rig(t, nil)
-	for _, path := range []string{"/setup", "/setup/status", "/setup?code=wrong"} {
+	for _, path := range []string{"/setup/status", "/setup/status?code=wrong"} {
 		res, err := http.Get(srv.URL + path)
 		if err != nil {
 			t.Fatal(err)
@@ -287,5 +289,50 @@ func TestUpdateEnvKeepsEverythingElse(t *testing.T) {
 	}
 	if err := UpdateEnv(filepath.Join(t.TempDir(), "x"), map[string]string{"A": "b\nC=d"}); err == nil {
 		t.Error("a value with a line break could inject another setting")
+	}
+}
+
+func TestSessionKnowsWhenTheFirstSetupIsOver(t *testing.T) {
+	w, running, _ := rig(t, nil)
+	w.First = true
+	waiting := httptest.NewServer(w.Waiting())
+	defer waiting.Close()
+	ask := func(status Status) (code string, settingUp bool) {
+		w.SetStatus(status)
+		req, err := http.NewRequest(http.MethodGet, waiting.URL+access.SessionPath, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set(access.Header, "desktop")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var out struct {
+			Code  string `json:"code"`
+			Setup bool   `json:"setup"`
+		}
+		if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Code, out.Setup
+	}
+	if code, settingUp := ask(Status{Stage: "Downloading"}); code != w.Code() || !settingUp {
+		t.Errorf("before: code %q, setting up %v", code, settingUp)
+	}
+	if _, settingUp := ask(Status{Ready: true}); settingUp {
+		t.Error("the setup is over, but the app would show it again")
+	}
+	res, err := http.Get(running.URL + "/setup/status?code=" + w.Code())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var status struct {
+		Waiting bool `json:"waiting"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&status); err != nil || !status.Waiting {
+		t.Errorf("waiting %v, %v", status.Waiting, err)
 	}
 }

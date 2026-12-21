@@ -47,22 +47,9 @@ func (c *Catalog) CloseInboxDoc(ctx context.Context, docID int64) ([]int, error)
 	if err != nil {
 		return nil, err
 	}
-	var ids []int
-	for rows.Next() {
-		var id int
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
+	ids, err := scanIDs(rows)
+	if err != nil || len(ids) == 0 {
 		return nil, err
-	}
-	rows.Close()
-	if len(ids) == 0 {
-		return nil, nil
 	}
 	_, err = c.db.ExecContext(ctx, `UPDATE inbox_files SET state='duplicate' WHERE doc_id=? AND state='open'`, docID)
 	return ids, err
@@ -74,6 +61,28 @@ func (c *Catalog) InboxAfter(ctx context.Context, state string, after, limit int
 	if err != nil {
 		return nil, err
 	}
+	return scanIDs(rows)
+}
+
+// InboxBefore lists up to limit message ids in state, strictly before before, newest first.
+func (c *Catalog) InboxBefore(ctx context.Context, state string, before, limit int) ([]int, error) {
+	rows, err := c.db.QueryContext(ctx, `SELECT message_id FROM inbox_files WHERE state=? AND message_id<? ORDER BY message_id DESC LIMIT ?`, state, before, limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanIDs(rows)
+}
+
+// MoveInbox puts every inbox file in one state into another, and returns how many moved.
+func (c *Catalog) MoveInbox(ctx context.Context, from, to string) (int64, error) {
+	res, err := c.db.ExecContext(ctx, `UPDATE inbox_files SET state=? WHERE state=?`, to, from)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func scanIDs(rows *sql.Rows) ([]int, error) {
 	defer rows.Close()
 	var out []int
 	for rows.Next() {
@@ -92,16 +101,7 @@ func (c *Catalog) OpenInbox(ctx context.Context) ([]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []int
-	for rows.Next() {
-		var id int
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
+	return scanIDs(rows)
 }
 
 // DocPublished reports that a Telegram document is already in the library: either the indexer has

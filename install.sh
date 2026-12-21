@@ -2,15 +2,16 @@
 # One-step installer for Linux.
 #   curl -fsSL https://github.com/Aryan-mor/jellyfin-telegram/releases/latest/download/install.sh | sh
 # It downloads the latest build into ~/jellyfin-telegram, makes it start at login (systemd user
-# service) and prints the setup address. Run it again to update; settings and library are kept.
+# service) and installs the desktop app, where the setup happens. Run it again to update; settings
+# and library are kept. JFTG_NO_APP=1 leaves the desktop app out.
 set -eu
 
 repo="Aryan-mor/jellyfin-telegram"
 dir="${JFTG_DIR:-$HOME/jellyfin-telegram}"
 
 case "$(uname -m)" in
-  x86_64|amd64) arch=amd64 ;;
-  aarch64|arm64) arch=arm64 ;;
+  x86_64|amd64) arch=amd64 app_arch=x86_64 ;;
+  aarch64|arm64) arch=arm64 app_arch=arm64 ;;
   *) echo "Unsupported CPU: $(uname -m)" >&2; exit 1 ;;
 esac
 
@@ -40,31 +41,56 @@ if [ "$channel" = nightly ]; then
     echo "No nightly release yet." >&2
     exit 1
   fi
-  url="https://github.com/$repo/releases/download/$tag/jellyfin-telegram-linux-$arch.tar.gz"
+  release="https://github.com/$repo/releases/download/$tag"
 else
-  url="https://github.com/$repo/releases/latest/download/jellyfin-telegram-linux-$arch.tar.gz"
+  release="https://github.com/$repo/releases/latest/download"
 fi
-curl -fsSL "$url" -o "$tmp"
+curl -fsSL "$release/jellyfin-telegram-linux-$arch.tar.gz" -o "$tmp"
 systemctl --user stop jellyfin-telegram 2>/dev/null || true
 tar xzf "$tmp" -C "$dir"
 rm -f "$tmp"
 chmod +x "$dir/jellyfin-telegram"
 
-# A launcher in the applications menu and on the Desktop that opens the panel.
-desktop="[Desktop Entry]
+# The desktop app, where the setup and the settings are. A server without a screen does not need it:
+# the app on another computer connects to this one.
+has_screen() { [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; }
+
+write_launcher() {
+  cat > "$1" <<EOF
+[Desktop Entry]
 Type=Application
-Name=jellyfin-telegram panel
-Comment=Open the jellyfin-telegram panel
-Exec=xdg-open http://127.0.0.1:8097/panel
+Name=Jellyfin Telegram
+Comment=Set up and manage jellyfin-telegram
+Exec="$app"
 Terminal=false
-Categories=AudioVideo;"
-mkdir -p "$HOME/.local/share/applications"
-printf '%s\n' "$desktop" > "$HOME/.local/share/applications/jellyfin-telegram.desktop"
-desk="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
-if [ -d "$desk" ]; then
-  printf '%s\n' "$desktop" > "$desk/jellyfin-telegram.desktop"
-  chmod +x "$desk/jellyfin-telegram.desktop"
-  command -v gio >/dev/null 2>&1 && gio set "$desk/jellyfin-telegram.desktop" metadata::trusted true 2>/dev/null || true
+Categories=AudioVideo;
+EOF
+}
+
+install_app() {
+  echo "Downloading the Jellyfin Telegram app..."
+  curl -fsSL "$release/jellyfin-telegram-desktop-linux-$app_arch.AppImage" -o "$app.new" || return 1
+  chmod +x "$app.new"
+  mv -f "$app.new" "$app"
+  mkdir -p "$HOME/.local/share/applications"
+  write_launcher "$HOME/.local/share/applications/jellyfin-telegram.desktop"
+  desk="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
+  if [ -d "$desk" ]; then
+    write_launcher "$desk/jellyfin-telegram.desktop"
+    chmod +x "$desk/jellyfin-telegram.desktop"
+    command -v gio >/dev/null 2>&1 && gio set "$desk/jellyfin-telegram.desktop" metadata::trusted true 2>/dev/null || true
+  fi
+}
+
+app="$dir/jellyfin-telegram-desktop.AppImage"
+app_ready=no
+if [ "${JFTG_NO_APP:-}" != 1 ] && has_screen; then
+  if install_app; then
+    app_ready=yes
+  else
+    rm -f "$app.new"
+    echo "The app could not be downloaded. Get it from https://github.com/$repo/releases" >&2
+  fi
 fi
 
 if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
@@ -89,9 +115,18 @@ EOF
   loginctl enable-linger "$USER" 2>/dev/null || true
   sleep 2
   echo
-  echo "Installed and running. Open the setup address:"
-  journalctl --user -u jellyfin-telegram -n 30 --no-pager 2>/dev/null | grep -o 'http://[^ ]*/setup?code=[^ ]*' | tail -n 1 || true
-  echo "(If no address is shown: journalctl --user -u jellyfin-telegram -n 30)"
+  echo "Installed and running."
+  if [ "$app_ready" = yes ]; then
+    echo "The app opens now. Later, find Jellyfin Telegram in your applications menu."
+    nohup "$app" >/dev/null 2>&1 &
+  elif ! has_screen; then
+    # Empty when the setup was finished before: the service prints these only until then.
+    connect="$(journalctl --user -u jellyfin-telegram -n 40 --no-pager -o cat 2>/dev/null | grep -E '^ +(http|code )' || true)"
+    if [ -n "$connect" ]; then
+      echo "Open the Jellyfin Telegram app and connect it to one of these addresses with this code:"
+      printf '%s\n' "$connect"
+    fi
+  fi
 else
   echo "systemd is not available for your user, starting it in this terminal."
   cd "$dir" && exec ./jellyfin-telegram
