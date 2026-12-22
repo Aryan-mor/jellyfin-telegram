@@ -1,6 +1,6 @@
 import { EmptyNote, Section } from "@/components/page";
 import { TableCell, TableRow } from "@/components/ui/table";
-import { botName } from "@/features/service/names";
+import { BotHandle } from "@/features/service/bot-handle";
 import type { Bot } from "@/features/service/schema";
 import { traffic } from "@/lib/format";
 import { t } from "@/lib/i18n";
@@ -13,7 +13,9 @@ const BotRow = ({ bot }: { bot: Bot }) => {
   const failures = bot.counters?.failures ?? 0;
   return (
     <TableRow className="tabular-nums">
-      <TableCell className="font-medium">{botName(bot)}</TableCell>
+      <TableCell className="font-medium">
+        <BotHandle name={bot.name} id={bot.id} />
+      </TableCell>
       <TableCell className="text-muted-foreground">{botState(bot)}</TableCell>
       <WhenCell at={bot.counters?.last ?? 0} />
       <TableCell>{bot.counters?.reads ?? 0}</TableCell>

@@ -3,19 +3,21 @@ import { EmptyNote, ErrorNote, Page, Section } from "@/components/page";
 import { Pages } from "@/components/pages";
 import { Button } from "@/components/ui/button";
 import { TableRow } from "@/components/ui/table";
+import { BotHandle } from "@/features/service/bot-handle";
 import { accountName, botName } from "@/features/service/names";
 import type { BotCounters } from "@/features/service/schema";
 import { useService } from "@/features/service/use-service";
 import { messageOf } from "@/hooks/use-action";
 import { ago, traffic } from "@/lib/format";
 import { t } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import { secondsToWait } from "./bot-state";
 import { EventCells } from "./event-cells";
 import { LogTable } from "./log-table";
 import { LogTabs } from "./log-tabs";
 import { useEvents, type Actor } from "./queries";
 
-type Choice = Actor & { name: string };
+type Choice = Actor & { name: string; username: string };
 
 interface PickerProps {
   title: string;
@@ -28,19 +30,48 @@ interface PickerProps {
 const Picker = ({ title, empty, choices, picked, onPick }: PickerProps) => (
   <div className="space-y-1">
     <div className="px-2 text-xs font-medium text-muted-foreground">{title}</div>
-    {choices.map((choice) => (
-      <Button
-        key={choice.id}
-        size="sm"
-        variant={picked?.kind === choice.kind && picked.id === choice.id ? "secondary" : "ghost"}
-        className="w-full justify-start"
-        onClick={() => {
-          onPick(choice);
-        }}
-      >
-        <span className="truncate">{choice.name}</span>
-      </Button>
-    ))}
+    {choices.map((choice) => {
+      const selected = picked?.kind === choice.kind && picked.id === choice.id;
+      if (choice.kind === "bot") {
+        return (
+          <div
+            key={choice.id}
+            className={cn(
+              "relative flex h-8 w-full items-center rounded-md px-3 text-sm font-medium",
+              selected
+                ? "bg-secondary text-secondary-foreground"
+                : "hover:bg-accent hover:text-accent-foreground",
+            )}
+          >
+            <button
+              type="button"
+              className="absolute inset-0 rounded-md"
+              aria-label={choice.name}
+              aria-pressed={selected}
+              onClick={() => {
+                onPick(choice);
+              }}
+            />
+            <span className="relative z-10 truncate">
+              <BotHandle name={choice.username} id={choice.id} />
+            </span>
+          </div>
+        );
+      }
+      return (
+        <Button
+          key={choice.id}
+          size="sm"
+          variant={selected ? "secondary" : "ghost"}
+          className="w-full justify-start"
+          onClick={() => {
+            onPick(choice);
+          }}
+        >
+          <span className="truncate">{choice.name}</span>
+        </Button>
+      );
+    })}
     {choices.length === 0 && <p className="px-2 text-sm text-muted-foreground">{empty}</p>}
   </div>
 );
@@ -87,7 +118,9 @@ const Events = ({ choice, page, onPage }: EventsProps) => {
     choice.kind === "bot" ? bots.find(({ id }) => id === choice.id)?.counters : undefined;
   return (
     <Section
-      title={choice.name}
+      title={
+        choice.kind === "bot" ? <BotHandle name={choice.username} id={choice.id} /> : choice.name
+      }
       text={data && t("{{n}} events", { n: data.total })}
       actions={data && <Pages page={page} pages={Math.max(1, data.pages)} onPage={onPage} />}
     >
@@ -114,8 +147,14 @@ export const LogDetailsPage = () => {
     kind: "account",
     id: account.userId,
     name: accountName(account),
+    username: "",
   }));
-  const botChoices = bots.map((bot): Choice => ({ kind: "bot", id: bot.id, name: botName(bot) }));
+  const botChoices = bots.map((bot): Choice => ({
+    kind: "bot",
+    id: bot.id,
+    name: botName(bot),
+    username: bot.name,
+  }));
   const picked = [...accountChoices, ...botChoices].find(
     ({ kind, id }) => kind === params.get("kind") && String(id) === params.get("id"),
   );

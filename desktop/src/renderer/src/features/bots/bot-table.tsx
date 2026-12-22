@@ -11,6 +11,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { promoteMissingBots } from "@/features/channel/bot-check";
+import { BotHandle } from "@/features/service/bot-handle";
 import { botName } from "@/features/service/names";
 import { useRefreshState } from "@/features/service/queries";
 import type { Bot } from "@/features/service/schema";
@@ -58,7 +59,9 @@ const BotRow = ({ bot, isLast }: { bot: Bot; isLast: boolean }) => {
   return (
     <TableRow>
       <TableCell>
-        <div className="font-medium">{botName(bot)}</div>
+        <div className="font-medium">
+          <BotHandle name={bot.name} id={bot.id} />
+        </div>
         <div className="text-xs text-muted-foreground">
           {t("token …{{hint}}", { hint: bot.hint })}
         </div>

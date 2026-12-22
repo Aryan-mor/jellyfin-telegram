@@ -27,7 +27,7 @@ export const Page = ({ title, text, children }: PageProps) => (
 );
 
 interface SectionProps {
-  title?: string;
+  title?: ReactNode;
   text?: ReactNode;
   actions?: ReactNode;
   children?: ReactNode;

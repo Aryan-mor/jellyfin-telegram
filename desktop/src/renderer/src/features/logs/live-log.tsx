@@ -1,9 +1,9 @@
 import { EmptyNote, ErrorNote, Section } from "@/components/page";
 import { TableCell, TableRow } from "@/components/ui/table";
+import { BotHandle } from "@/features/service/bot-handle";
 import { accountName } from "@/features/service/names";
 import type { TelegramAccount } from "@/features/service/schema";
 import { messageOf } from "@/hooks/use-action";
-import { handle } from "@/lib/format";
 import { isolated, t } from "@/lib/i18n";
 import { EventCells } from "./event-cells";
 import { LogTable } from "./log-table";
@@ -11,7 +11,7 @@ import { useFeed, type FeedEvent } from "./queries";
 
 const whoDid = ({ kind, name, actorId }: FeedEvent, accounts: TelegramAccount[]) => {
   if (kind === "bot") {
-    return name === "" ? t("bot {{id}}", { id: actorId }) : handle(name);
+    return <BotHandle name={name} id={actorId} />;
   }
   if (name !== "") {
     return isolated(name);
