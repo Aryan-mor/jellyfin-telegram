@@ -185,6 +185,13 @@ func (x *Indexer) Sync(ctx context.Context, window int) (int, error) {
 			if m.File == nil {
 				return nil
 			}
+			held, err := x.cat.MsgHeld(ctx, m.ID)
+			if err != nil {
+				return err
+			}
+			if held {
+				return nil
+			}
 			if err := x.add(ctx, *m.File); err != nil {
 				if errors.Is(err, errSkip) {
 					return nil

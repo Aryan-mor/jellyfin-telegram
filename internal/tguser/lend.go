@@ -71,6 +71,30 @@ func (l *Lent) MessagesGetHistory(ctx context.Context, r *tg.MessagesGetHistoryR
 	})
 }
 
+func (l *Lent) MessagesGetBotCallbackAnswer(ctx context.Context, r *tg.MessagesGetBotCallbackAnswerRequest) (*tg.MessagesBotCallbackAnswer, error) {
+	return lent(ctx, l, func(ctx context.Context, a *tg.Client) (*tg.MessagesBotCallbackAnswer, error) {
+		return a.MessagesGetBotCallbackAnswer(ctx, r)
+	})
+}
+
+func (l *Lent) MessagesSendReaction(ctx context.Context, r *tg.MessagesSendReactionRequest) (tg.UpdatesClass, error) {
+	return lent(ctx, l, func(ctx context.Context, a *tg.Client) (tg.UpdatesClass, error) {
+		return a.MessagesSendReaction(ctx, r)
+	})
+}
+
+func (l *Lent) MessagesGetMessagesViews(ctx context.Context, r *tg.MessagesGetMessagesViewsRequest) (*tg.MessagesMessageViews, error) {
+	return lent(ctx, l, func(ctx context.Context, a *tg.Client) (*tg.MessagesMessageViews, error) {
+		return a.MessagesGetMessagesViews(ctx, r)
+	})
+}
+
+func (l *Lent) ChannelsReadHistory(ctx context.Context, r *tg.ChannelsReadHistoryRequest) (bool, error) {
+	return lent(ctx, l, func(ctx context.Context, a *tg.Client) (bool, error) {
+		return a.ChannelsReadHistory(ctx, r)
+	})
+}
+
 func (l *Lent) MessagesImportChatInvite(ctx context.Context, hash string) (tg.MessagesChatInviteJoinResultClass, error) {
 	return lent(ctx, l, func(ctx context.Context, a *tg.Client) (tg.MessagesChatInviteJoinResultClass, error) {
 		return a.MessagesImportChatInvite(ctx, hash)

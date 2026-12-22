@@ -75,3 +75,30 @@ func TestExtractPendingStartsWithTheNewestPost(t *testing.T) {
 		t.Fatalf("order = %v, want %v", got, want)
 	}
 }
+
+func TestHeldMessagesAreListedAndReleased(t *testing.T) {
+	ctx := context.Background()
+	c, err := Open(filepath.Join(t.TempDir(), "c.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err := c.HoldMsg(ctx, 9); err != nil {
+		t.Fatal(err)
+	}
+	held, err := c.MsgHeld(ctx, 9)
+	if err != nil || !held {
+		t.Fatalf("held=%v err=%v", held, err)
+	}
+	ids, err := c.HeldMsgs(ctx)
+	if err != nil || len(ids) != 1 || ids[0] != 9 {
+		t.Fatalf("ids=%v err=%v", ids, err)
+	}
+	if err := c.ReleaseMsg(ctx, 9); err != nil {
+		t.Fatal(err)
+	}
+	held, err = c.MsgHeld(ctx, 9)
+	if err != nil || held {
+		t.Fatalf("after release held=%v err=%v", held, err)
+	}
+}

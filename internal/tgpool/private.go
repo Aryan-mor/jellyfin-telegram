@@ -15,6 +15,7 @@ import (
 
 	"github.com/Aryan-mor/jellyfin-telegram/internal/media"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/naming"
+	"github.com/Aryan-mor/jellyfin-telegram/internal/tguser"
 )
 
 const (
@@ -36,6 +37,8 @@ type Private struct {
 	MessageID int
 	ReplyTo   int
 	Text      string
+	// URLs are hidden text-url and button links on the message. The visible text may omit them.
+	URLs []string
 	// Video is nil when the message holds no video.
 	Video *media.File
 	// QueryID and Button are set for a pressed button.
@@ -67,6 +70,29 @@ func (p *Pool) SendPrivate(ctx context.Context, botID, userID int64, replyTo int
 	err = b.sendPrivate(ctx, userID, replyTo, text, buttons)
 	p.didID(botID, "answer a person", "", err)
 	return err
+}
+
+// SetPrivateButtons puts buttons under a message the bot already sent to a person.
+func (p *Pool) SetPrivateButtons(ctx context.Context, botID, userID int64, messageID int, buttons []Button) error {
+	b, err := p.findBot(botID)
+	if err != nil {
+		return err
+	}
+	err = b.setPrivateButtons(ctx, userID, messageID, buttons)
+	p.didID(botID, "put buttons under a file", "", err)
+	return err
+}
+
+// CopyToUser forwards one library-channel message to a person and returns the private message id.
+// buttons, when set, are put under that copy.
+func (p *Pool) CopyToUser(ctx context.Context, botID, userID int64, channelMsg int, buttons []Button) (int, error) {
+	b, err := p.findBot(botID)
+	if err != nil {
+		return 0, err
+	}
+	id, err := b.copyToUser(ctx, userID, channelMsg, buttons)
+	p.didID(botID, "send a file to a person", "", err)
+	return id, err
 }
 
 // AnswerButton stops the waiting mark on a pressed button.
@@ -152,6 +178,69 @@ func (b *bot) privateMessage(ctx context.Context, messageID int) (*tg.Message, e
 		}
 	}
 	return nil, nil
+}
+
+func (b *bot) copyToUser(ctx context.Context, userID int64, channelMsg int, buttons []Button) (int, error) {
+	api, channel, err := b.conn()
+	if err != nil {
+		return 0, err
+	}
+	rid, err := randomID()
+	if err != nil {
+		return 0, err
+	}
+	res, err := api.MessagesForwardMessages(ctx, &tg.MessagesForwardMessagesRequest{
+		FromPeer:   &tg.InputPeerChannel{ChannelID: channel.ChannelID, AccessHash: channel.AccessHash},
+		ToPeer:     &tg.InputPeerUser{UserID: userID, AccessHash: b.inbox.hash(userID)},
+		ID:         []int{channelMsg},
+		RandomID:   []int64{rid},
+		DropAuthor: true,
+	})
+	if err != nil {
+		return 0, err
+	}
+	id := sentPrivateID(res)
+	if id == 0 {
+		return 0, errors.New("telegram did not report the private message id")
+	}
+	if len(buttons) == 0 {
+		return id, nil
+	}
+	return id, b.setPrivateButtons(ctx, userID, id, buttons)
+}
+
+func (b *bot) setPrivateButtons(ctx context.Context, userID int64, messageID int, buttons []Button) error {
+	api, _, err := b.conn()
+	if err != nil {
+		return err
+	}
+	edit := &tg.MessagesEditMessageRequest{Peer: &tg.InputPeerUser{UserID: userID, AccessHash: b.inbox.hash(userID)}, ID: messageID}
+	edit.SetReplyMarkup(inlineKeyboard(buttons))
+	if _, err := api.MessagesEditMessage(ctx, edit); err != nil && !tgerr.Is(err, "MESSAGE_NOT_MODIFIED") {
+		return err
+	}
+	return nil
+}
+
+func sentPrivateID(res tg.UpdatesClass) int {
+	var updates []tg.UpdateClass
+	switch v := res.(type) {
+	case *tg.Updates:
+		updates = v.Updates
+	case *tg.UpdatesCombined:
+		updates = v.Updates
+	}
+	for _, u := range updates {
+		switch n := u.(type) {
+		case *tg.UpdateNewMessage:
+			if m, ok := n.Message.(*tg.Message); ok {
+				return m.ID
+			}
+		case *tg.UpdateMessageID:
+			return n.ID
+		}
+	}
+	return 0
 }
 
 func (b *bot) sendPrivate(ctx context.Context, userID int64, replyTo int, text string, buttons []Button) error {
@@ -387,7 +476,7 @@ func (in *inbox) message(raw tg.MessageClass, names map[int64]string) {
 	}
 	in.deliver(Private{
 		UserID: peer.UserID, Username: names[peer.UserID], MessageID: m.ID,
-		ReplyTo: replyID(m.ReplyTo), Text: m.Message, Video: videoOf(m),
+		ReplyTo: replyID(m.ReplyTo), Text: m.Message, URLs: tguser.MessageStartURLs(m), Video: videoOf(m),
 	})
 }
 

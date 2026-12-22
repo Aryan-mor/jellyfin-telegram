@@ -910,3 +910,22 @@ func TestRefreshStatusFollowsAnEditedCaption(t *testing.T) {
 		t.Fatal("a caption that does not verify marked the post ready")
 	}
 }
+
+func TestHeldStagingPostIsNotIndexed(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.src.video(1, "Heat.1995.1080p.mkv", "")
+	if err := r.cat.HoldMsg(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	added, err := r.idx.Sync(ctx, FullWindow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if added != 0 {
+		t.Fatalf("added = %d", added)
+	}
+	if _, err := r.cat.Get(ctx, 1); err == nil {
+		t.Fatal("a held staging post entered the catalog")
+	}
+}

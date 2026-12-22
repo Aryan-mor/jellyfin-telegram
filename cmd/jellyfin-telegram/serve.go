@@ -313,7 +313,7 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 	accounts := newAccountControl(cfg, envPath, users)
 	local := startLocal(cfg, envPath, cat, pool, users, log)
 	sources := startSources(cfg, envPath, cat, users, log)
-	news := startNews(ctx, cfg, cat, users, sources, log)
+	news, resolver, turn := startNews(ctx, cfg, cat, users, sources, log)
 	allowBotTalk(ctx, pool, users, cat, []string{cfg.HashtagIndexBot, cfg.ChannelIndexBot}, log)
 	tagIndex := startHashIndex(ctx, cfg, cat, pool, users, log)
 	channelIndex := startChannelIndex(ctx, cfg, cat, pool, sources, news, users, log)
@@ -446,7 +446,7 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 	if cfg.JellyfinEnabled() {
 		idx.SetIdentifier(jellyfin.Identifier{Client: jellyfin.New(cfg.JellyfinURL, cfg.JellyfinAPIKey)})
 	}
-	added := startBotInbox(ctx, cfg, envPath, pool, cat, users, hub, idx, log)
+	added := startBotInbox(ctx, cfg, envPath, pool, cat, users, hub, idx, resolver, turn, log)
 	loopDone := make(chan struct{})
 	go func() {
 		defer close(loopDone)

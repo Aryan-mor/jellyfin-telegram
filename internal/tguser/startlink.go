@@ -15,6 +15,14 @@ var reStart = regexp.MustCompile(`(?i)(?:^|[^\w./])((?:(?:https?:)?//)?(?:www\.)
 var reResolve = regexp.MustCompile(`(?i)(?:^|[^\w./])(tg://resolve\?[^\s<>)\]\"']+)`)
 var reBot = regexp.MustCompile(`^[A-Za-z0-9_]{5,}$`)
 
+// MessageStartURLs returns the bot deep links in a message: its text, hidden text-urls, and URL buttons.
+func MessageStartURLs(msg *tg.Message) []string {
+	if msg == nil {
+		return nil
+	}
+	return StartURLs(msg.Message, append(textURL(msg), buttonURLs(msg)...))
+}
+
 // StartURLs returns the distinct bot deep links in text and in text-url entities.
 // Each result is https://t.me/<bot>?start=<argument> with the bot name in lower case.
 func StartURLs(text string, entityURLs []string) []string {

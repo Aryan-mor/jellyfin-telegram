@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/Aryan-mor/jellyfin-telegram/internal/tguser"
@@ -51,6 +54,7 @@ type Resolver struct {
 	Eng *fileresolver.Engine
 	// Note shows what the walk is doing, such as a wait for Telegram's join limit. Nil ignores it.
 	Note func(string)
+	mu   sync.Mutex
 }
 
 // Open follows the link and returns the copied videos, newest copy ids in Saved Messages.
@@ -58,6 +62,29 @@ type Resolver struct {
 // account clock already parks every later call, and the walk stops instead of opening
 // the next post while Telegram is still refusing.
 func (r *Resolver) Open(ctx context.Context, url string) ([]tguser.Post, error) {
+	posts, err := r.OpenFiles(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	var videos []tguser.Post
+	for _, p := range posts {
+		if p.Duration > 0 || videoPost(p) {
+			videos = append(videos, p)
+		}
+	}
+	if len(videos) == 0 {
+		return nil, errors.New("the bot finished without a video")
+	}
+	return videos, nil
+}
+
+// OpenFiles follows the link and returns every document the resolver copied into Saved Messages.
+func (r *Resolver) OpenFiles(ctx context.Context, url string) ([]tguser.Post, error) {
+	if r == nil || r.Eng == nil {
+		return nil, errors.New("news resolver is not available")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	res, err := r.Eng.Submit(ctx, url, fileresolver.Options{Sink: fileresolver.ForwardSink{}})
 	var limit *fileresolver.RateLimitError
 	if errors.As(err, &limit) {
@@ -76,9 +103,20 @@ func (r *Resolver) Open(ctx context.Context, url string) ([]tguser.Post, error) 
 		}
 	}
 	if len(posts) == 0 {
-		return nil, errors.New("the bot finished without a video")
+		return nil, errors.New("the bot finished without a file")
 	}
 	return posts, nil
+}
+
+func videoPost(p tguser.Post) bool {
+	if strings.HasPrefix(strings.ToLower(p.MIME), "video/") {
+		return true
+	}
+	switch strings.ToLower(path.Ext(p.Name)) {
+	case ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm":
+		return true
+	}
+	return false
 }
 
 // SetNote lets another package show a line in the News channels tab.

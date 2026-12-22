@@ -122,13 +122,12 @@ func startSources(cfg config.Config, envPath string, cat *catalog.Catalog, users
 
 // startNews prepares the list of channels that post bot links. The resolver runs in this process on
 // a signed-in account. Nil news means there is no signed-in account or the resolver could not start.
-func startNews(ctx context.Context, cfg config.Config, cat *catalog.Catalog, users *tguser.Manager, sources *tgsource.Service, log *slog.Logger) *newsfeed.Service {
-	if sources == nil || users == nil {
-		return nil
+// The resolver is also returned so the private inbox can open a link a person sends.
+func startNews(ctx context.Context, cfg config.Config, cat *catalog.Catalog, users *tguser.Manager, sources *tgsource.Service, log *slog.Logger) (*newsfeed.Service, *newsfeed.Resolver, *newsfeed.Turn) {
+	turn := &newsfeed.Turn{}
+	if users == nil {
+		return nil, nil, turn
 	}
-	svc := newsfeed.New()
-	svc.Cat, svc.TG, svc.LibraryChannel, svc.Log = cat, users, cfg.ChannelID, log
-	svc.DirectBusy = sources.Running
 	rc := fileresolver.DefaultConfig()
 	rc.StateDir, rc.Log = filepath.Join(cfg.DataDir, "resolver"), log
 	// Several private channels per link add up quickly. A slower pace keeps Telegram's join limit away.
@@ -136,11 +135,20 @@ func startNews(ctx context.Context, cfg config.Config, cat *catalog.Catalog, use
 	eng, err := fileresolver.New(newsfeed.Provider(users), rc)
 	if err != nil {
 		log.Warn("news resolver could not start; news channels are off", "err", err)
-		return nil
+		return nil, nil, turn
 	}
 	go func() { _ = eng.Run(ctx) }()
-	svc.Open = &newsfeed.Resolver{Eng: eng, Note: svc.SetNote}
-	return svc
+	resolver := &newsfeed.Resolver{Eng: eng}
+	if sources == nil {
+		return nil, resolver, turn
+	}
+	svc := newsfeed.New()
+	svc.Cat, svc.TG, svc.LibraryChannel, svc.Log = cat, users, cfg.ChannelID, log
+	svc.DirectBusy = sources.Running
+	svc.Turn = turn
+	resolver.Note = svc.SetNote
+	svc.Open = resolver
+	return svc, resolver, turn
 }
 
 func sourceState(svc *tgsource.Service, news *newsfeed.Service, users *tguser.Manager) func(context.Context) (any, error) {

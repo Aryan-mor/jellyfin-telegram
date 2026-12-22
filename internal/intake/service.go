@@ -288,6 +288,11 @@ func isRaw(f *media.File) bool {
 }
 
 func (s *Service) observe(ctx context.Context, m media.Message) error {
+	if held, err := s.Cat.MsgHeld(ctx, m.ID); err != nil {
+		return err
+	} else if held {
+		return nil
+	}
 	if m.File == nil {
 		return s.hint(ctx, m)
 	}
@@ -345,6 +350,11 @@ func (s *Service) one(ctx context.Context, id int) (did bool, err error) {
 	}
 	file := msgs[0].File
 	if s.isHeld(file.DocID) {
+		return false, nil
+	}
+	if held, err := s.Cat.MsgHeld(ctx, id); err != nil {
+		return false, transient{err}
+	} else if held {
 		return false, nil
 	}
 	if !isRaw(file) {

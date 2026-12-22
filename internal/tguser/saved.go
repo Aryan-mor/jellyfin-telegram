@@ -84,22 +84,29 @@ func (m *Manager) SavedAfter(ctx context.Context, afterID int) ([]Saved, error) 
 // ForwardSaved copies messages from Saved Messages into the library channel.
 // Telegram keeps the file on its own servers. The indexer then sees an ordinary post.
 func (m *Manager) ForwardSaved(ctx context.Context, ids []int) error {
+	_, err := m.ForwardSavedIDs(ctx, ids)
+	return err
+}
+
+// ForwardSavedIDs copies messages from Saved Messages into the library channel and returns
+// the new channel message ids, in the order Telegram reported them.
+func (m *Manager) ForwardSavedIDs(ctx context.Context, ids []int) ([]int, error) {
 	if len(ids) == 0 {
-		return nil
+		return nil, nil
 	}
 	lv, err := m.pick(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	random := make([]int64, len(ids))
 	for i := range random {
 		var b [8]byte
 		if _, err := rand.Read(b[:]); err != nil {
-			return err
+			return nil, err
 		}
 		random[i] = int64(binary.LittleEndian.Uint64(b[:]))
 	}
-	_, err = m.call(ctx, lv, func(ctx context.Context, api *tg.Client) (any, error) {
+	val, err := m.call(ctx, lv, func(ctx context.Context, api *tg.Client) (any, error) {
 		req := &tg.MessagesForwardMessagesRequest{
 			FromPeer:   &tg.InputPeerSelf{},
 			ToPeer:     &tg.InputPeerChannel{ChannelID: m.channelID, AccessHash: lv.meta.AccessHash},
@@ -107,12 +114,35 @@ func (m *Manager) ForwardSaved(ctx context.Context, ids []int) error {
 			RandomID:   random,
 			DropAuthor: true,
 		}
-		_, err := api.MessagesForwardMessages(ctx, req)
+		res, err := api.MessagesForwardMessages(ctx, req)
 		if err == nil {
 			lv.clock.hold(forwardGap(len(ids)))
 		}
-		return nil, err
+		return res, err
 	})
 	m.did(lv, "forward", fmt.Sprintf("%d saved", len(ids)), err)
-	return err
+	if err != nil {
+		return nil, err
+	}
+	res, _ := val.(tg.UpdatesClass)
+	return channelMessageIDs(res), nil
+}
+
+func channelMessageIDs(res tg.UpdatesClass) []int {
+	var updates []tg.UpdateClass
+	switch v := res.(type) {
+	case *tg.Updates:
+		updates = v.Updates
+	case *tg.UpdatesCombined:
+		updates = v.Updates
+	}
+	var out []int
+	for _, u := range updates {
+		if n, ok := u.(*tg.UpdateNewChannelMessage); ok {
+			if m, ok := n.Message.(*tg.Message); ok {
+				out = append(out, m.ID)
+			}
+		}
+	}
+	return out
 }

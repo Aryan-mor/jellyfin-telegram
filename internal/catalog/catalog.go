@@ -126,6 +126,10 @@ func Open(path string) (*Catalog, error) {
 		db.Close()
 		return nil, fmt.Errorf("apply kept schema: %w", err)
 	}
+	if _, err := db.Exec(heldSchema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("apply held schema: %w", err)
+	}
 	return &Catalog{db: db}, nil
 }
 

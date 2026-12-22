@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Aryan-mor/jellyfin-telegram/internal/media"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/naming"
@@ -215,5 +216,78 @@ func TestTheResultIsTold(t *testing.T) {
 		if got := k.bot.last(); got.replyTo != 1 || !strings.Contains(got.text, c.want) {
 			t.Errorf("told %+v, want %q", got, c.want)
 		}
+	}
+}
+
+func TestALinkIsOpenedAndAVideoAsksToIndex(t *testing.T) {
+	k := newTalk(t)
+	video := &media.File{MessageID: 5, DocID: 50, FileName: "Heat.1995.mkv", Size: 5}
+	k.bot.videos[5] = video
+	k.s.Fetch = func(_ context.Context, _, _ int64, url string) ([]Fetched, error) {
+		if url != "https://t.me/news_movie17_bot?start=abc" {
+			t.Fatalf("url %s", url)
+		}
+		return []Fetched{{MessageID: 5, Video: video}}, nil
+	}
+	done := make(chan struct{})
+	inner := k.s.Fetch
+	k.s.Fetch = func(ctx context.Context, botID, userID int64, url string) ([]Fetched, error) {
+		files, err := inner(ctx, botID, userID, url)
+		close(done)
+		return files, err
+	}
+	go k.s.workFetch(t.Context())
+	k.s.handle(t.Context(), tgpool.Private{
+		BotID: botID, UserID: person, MessageID: 1,
+		Text: "https://t.me/news_movie17_bot?start=abc",
+	})
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("link was not opened")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(k.bot.sent[0].text, "Opening") {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(k.bot.sent) == 0 || !strings.Contains(k.bot.sent[0].text, "Opening") {
+		t.Fatalf("no wait line: %+v", k.bot.sent)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, ok := k.s.waiting[chat{botID, person}]; ok {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	k.s.handle(t.Context(), tgpool.Private{BotID: botID, UserID: person, QueryID: 9, MessageID: 5, Button: "ix:5"})
+	if !strings.Contains(k.bot.last().text, "TMDB") {
+		t.Fatalf("index ask: %+v", k.bot.last())
+	}
+	k.text(5, "603")
+	k.wantOne(5, "The Matrix", naming.Ref{TMDB: 603, Movie: true})
+}
+
+func TestAForwardedButtonLinkIsOpened(t *testing.T) {
+	k := newTalk(t)
+	opened := ""
+	k.s.Fetch = func(_ context.Context, _, _ int64, url string) ([]Fetched, error) {
+		opened = url
+		return []Fetched{{MessageID: 8}}, nil
+	}
+	go k.s.workFetch(t.Context())
+	k.s.handle(t.Context(), tgpool.Private{
+		BotID: botID, UserID: person, MessageID: 2, Text: "download",
+		URLs: []string{"https://t.me/FileBot?start=zz"},
+	})
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && opened == "" {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if opened != "https://t.me/filebot?start=zz" {
+		t.Fatalf("opened %q", opened)
 	}
 }

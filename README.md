@@ -106,6 +106,7 @@ message and what to do. Everything else in this file is optional detail.
 - Automatic Movies/Shows naming with TMDB matching
 - Subtitle detection, online fetching and one-time extraction of embedded tracks
 - Send a video to one of your bots with its TMDB id, and it is added ahead of the queue
+- Send a Telegram bot link, or forward a post that holds one, and the bot opens it and sends you the file
 - Optional Seerr, channel forwarding and local media upload
 
 ## Languages
@@ -172,6 +173,9 @@ A new language is a new `<code>.json` file there. The app only offers `en`, `fa`
   Jellyfin from another network. It can also manage a service on another computer.
 - **Videos by bot.** Send a video to one of your bots with its TMDB id, and it is in the library in a
   moment, ahead of everything that waits.
+- **Bot links by bot.** Paste a start link such as `https://t.me/SomeBot?start=…`, or forward a post
+  that holds one. The signed-in account opens the link, the bot sends you the file, and a video
+  gets a button that asks whether to index it.
 
 **Optional extras** (all off by default)
 
@@ -378,6 +382,14 @@ or private, only work from this computer or over Tailscale.
 
 The video is copied into your channel and added at once, ahead of the videos that wait in the queue. To
 correct a wrong title, answer the video in the chat with the right id.
+
+You can also paste a Telegram bot link, such as `https://t.me/SomeBot?start=…`, or forward a post
+that holds one. A signed-in account has to be present: a bot cannot open another bot. The account
+joins what that bot asks for, views recent posts and presses a confirm button when the bot wants
+that, then copies every file it receives. The file is staged in your library channel, sent to you,
+and removed from the channel. A video arrives with **Index this video?**. Yes starts the same TMDB
+talk as a video you sent yourself. No leaves the file with you. A link you send jumps ahead of
+news-channel work. Up to three links can wait for one person.
 
 Only the Telegram accounts signed in to the app may do this. Under **Bots** you can allow other people by
 username or user id. Everyone else gets no answer. A video whose copy has not finished when the service
@@ -725,5 +737,5 @@ This project is not affiliated with Jellyfin or Telegram.
 
 ## Thanks
 
-News channels open bot links with [telegram-file-resolver](https://github.com/Aryan-mor/telegram-file-resolver),
+News channels and inbox bot links open with [telegram-file-resolver](https://github.com/Aryan-mor/telegram-file-resolver),
 which runs inside this program.

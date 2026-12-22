@@ -10,11 +10,13 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Aryan-mor/jellyfin-telegram/internal/media"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/naming"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/tgpool"
+	"github.com/Aryan-mor/jellyfin-telegram/internal/tguser"
 )
 
 const (
@@ -25,6 +27,8 @@ const (
 	waitingLimit   = 200
 	answerTimeout  = time.Minute
 	publishTimeout = 30 * time.Minute
+	fetchTimeout   = 20 * time.Minute
+	fetchWaitLimit = 3
 )
 
 // Bot talks to people in private chats.
@@ -48,11 +52,26 @@ type Service struct {
 	// Allowed tells who may use the bots. Anybody else gets no answer.
 	Allowed func(userID int64, username string) bool
 	Log     *slog.Logger
+	// Fetch opens one bot link and delivers every file to the person. Nil means links are refused.
+	Fetch func(ctx context.Context, botID, userID int64, url string) ([]Fetched, error)
+	// NewsWait is called when a person's link is queued, so news channels stop opening new links.
+	NewsWait func()
+	// NewsDone is called when that queued link has finished.
+	NewsDone func()
 
-	in   chan tgpool.Private
-	jobs chan job
+	in    chan tgpool.Private
+	jobs  chan job
+	fetch chan fetchJob
 	// waiting is the videos that still miss something, oldest first. Only the talk loop uses it.
 	waiting map[chat][]*draft
+	queued  map[int64]int
+	qmu     *sync.Mutex
+}
+
+// Fetched is one file the bot copied to the person.
+type Fetched struct {
+	MessageID int
+	Video     *media.File
 }
 
 type chat struct{ bot, user int64 }
@@ -69,11 +88,20 @@ type job struct {
 	item Item
 }
 
+type fetchJob struct {
+	chat    chat
+	replyTo int
+	urls    []string
+}
+
 // New returns a service. Receive takes messages, Run answers them.
 func New(s Service) *Service {
 	s.in = make(chan tgpool.Private, backlog)
 	s.jobs = make(chan job, backlog)
+	s.fetch = make(chan fetchJob, backlog)
 	s.waiting = map[chat][]*draft{}
+	s.queued = map[int64]int{}
+	s.qmu = &sync.Mutex{}
 	return &s
 }
 
@@ -90,6 +118,7 @@ func (s *Service) Receive(m tgpool.Private) {
 // file does not leave the next question without an answer.
 func (s *Service) Run(ctx context.Context) {
 	go s.work(ctx)
+	go s.workFetch(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -142,9 +171,15 @@ func (s *Service) handle(ctx context.Context, m tgpool.Private) {
 	switch {
 	case m.QueryID != 0:
 		s.pressed(ctx, c, m)
-	case m.Video != nil:
-		s.received(ctx, c, m)
 	default:
+		if links := tguser.StartURLs(m.Text, m.URLs); len(links) > 0 {
+			s.takeLinks(c, m, links)
+			return
+		}
+		if m.Video != nil {
+			s.received(ctx, c, m)
+			return
+		}
 		s.told(ctx, c, m)
 	}
 }
@@ -237,10 +272,27 @@ func (s *Service) name(ctx context.Context, c chat, d *draft, ref naming.Ref) {
 	s.settle(ctx, c, d)
 }
 
-// pressed reads the answer to "film or series".
+// pressed reads the answer to "film or series", or the index button under a fetched video.
 func (s *Service) pressed(ctx context.Context, c chat, m tgpool.Private) {
 	if err := s.Bot.AnswerButton(ctx, m.BotID, m.QueryID); err != nil {
 		s.Log.Debug("cannot answer a button", "err", err)
+	}
+	if messageID, ok := readIndexButton(m.Button); ok {
+		d, found := s.recall(ctx, c, messageID)
+		if !found {
+			s.say(ctx, c, 0, goneText)
+			return
+		}
+		s.keep(c, d)
+		if d.ref.TMDB == 0 {
+			d.ref.TMDB = naming.Parse(d.video.FileName, d.video.Caption).TMDBID
+		}
+		if d.ref.TMDB == 0 {
+			s.say(ctx, c, d.messageID, askIDText(d.video.FileName))
+			return
+		}
+		s.settle(ctx, c, d)
+		return
 	}
 	series, messageID, tmdb, ok := readButton(m.Button)
 	if !ok {
@@ -430,4 +482,97 @@ func readButton(data string) (series bool, messageID, tmdb int, ok bool) {
 	}
 	tmdb, err = strconv.Atoi(parts[2])
 	return parts[0] == "s", messageID, tmdb, err == nil && tmdb > 0 && messageID > 0
+}
+
+// IndexButton is the glass button under a video that arrived through a bot link.
+func IndexButton(messageID int) tgpool.Button {
+	return tgpool.Button{Text: indexYesText, Data: "ix:" + strconv.Itoa(messageID)}
+}
+
+func readIndexButton(data string) (int, bool) {
+	id, ok := strings.CutPrefix(data, "ix:")
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.Atoi(id)
+	return n, err == nil && n > 0
+}
+
+func (s *Service) takeLinks(c chat, m tgpool.Private, urls []string) {
+	if s.Fetch == nil {
+		s.say(context.Background(), c, m.MessageID, noAccountText)
+		return
+	}
+	s.qmu.Lock()
+	if s.queued[c.user] >= fetchWaitLimit {
+		s.qmu.Unlock()
+		s.say(context.Background(), c, m.MessageID, fetchBusyText)
+		return
+	}
+	s.queued[c.user]++
+	s.qmu.Unlock()
+	if s.NewsWait != nil {
+		s.NewsWait()
+	}
+	s.say(context.Background(), c, m.MessageID, fetchWaitText)
+	select {
+	case s.fetch <- fetchJob{chat: c, replyTo: m.MessageID, urls: urls}:
+	default:
+		s.qmu.Lock()
+		s.queued[c.user]--
+		s.qmu.Unlock()
+		if s.NewsDone != nil {
+			s.NewsDone()
+		}
+		s.say(context.Background(), c, m.MessageID, fetchBusyText)
+	}
+}
+
+func (s *Service) workFetch(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case j := <-s.fetch:
+			s.runFetch(ctx, j)
+			if s.NewsDone != nil {
+				s.NewsDone()
+			}
+			s.qmu.Lock()
+			s.queued[j.chat.user]--
+			if s.queued[j.chat.user] <= 0 {
+				delete(s.queued, j.chat.user)
+			}
+			s.qmu.Unlock()
+		}
+	}
+}
+
+func (s *Service) runFetch(ctx context.Context, j fetchJob) {
+	fctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
+	var failed []string
+	got := 0
+	for _, url := range j.urls {
+		files, err := s.Fetch(fctx, j.chat.bot, j.chat.user, url)
+		if err != nil {
+			s.Log.Warn("cannot open a bot link", "url", url, "err", err)
+			failed = append(failed, err.Error())
+			continue
+		}
+		for _, file := range files {
+			if file.Video != nil {
+				s.keep(j.chat, &draft{messageID: file.MessageID, video: *file.Video})
+			}
+		}
+		got += len(files)
+	}
+	switch {
+	case got == 0 && len(failed) > 0:
+		s.say(ctx, j.chat, j.replyTo, "Could not open that link.\n"+strings.Join(failed, "\n"))
+	case got == 0:
+		s.say(ctx, j.chat, j.replyTo, "The bot finished without a file.")
+	case len(failed) > 0:
+		s.say(ctx, j.chat, j.replyTo, "Some links failed.\n"+strings.Join(failed, "\n"))
+	}
 }

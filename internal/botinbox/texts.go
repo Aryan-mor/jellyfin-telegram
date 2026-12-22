@@ -9,6 +9,7 @@ import (
 
 const (
 	helpText = "Send me a video, then its TMDB id or link. I add it to the library at once, ahead of the queue.\n\n" +
+		"You can also send a Telegram bot link, or forward a post that holds one. I open it, send you the file, and ask before indexing a video.\n\n" +
 		"Examples:\n" +
 		"603\n" +
 		"https://www.themoviedb.org/movie/603\n" +
@@ -19,6 +20,12 @@ const (
 	goneText      = "I cannot find the video of that message. Please send it again."
 	severalText   = "Several videos are waiting. Answer the right video with its id."
 	badButtonText = "That button is too old. Send the TMDB id again."
+	noAccountText = "A signed-in Telegram account is needed to open that link."
+	fetchBusyText = "Several links are already waiting. Send this one again in a moment."
+	fetchWaitText = "Opening that link. News channels wait until this is done."
+	noLinkText    = "I found no bot link in that post."
+	indexAskText  = "Index this video?"
+	indexYesText  = "Yes, index it"
 )
 
 func askIDText(file string) string {

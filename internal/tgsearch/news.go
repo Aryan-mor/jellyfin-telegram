@@ -2,8 +2,10 @@ package tgsearch
 
 import (
 	"context"
+	"errors"
 
 	"github.com/Aryan-mor/jellyfin-telegram/internal/catalog"
+	"github.com/Aryan-mor/jellyfin-telegram/internal/newsfeed"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/tguser"
 )
 
@@ -85,6 +87,9 @@ func (s *Service) takeNews(ctx context.Context, q Query, src catalog.Source, pos
 			start := tguser.StartHit{ID: post.MessageID, URL: link}
 			got, err := s.News.OpenStart(ctx, src, start)
 			if err != nil {
+				if errors.Is(err, newsfeed.ErrYield) {
+					return false, true
+				}
 				s.searchFailed(err)
 				return false, true
 			}
@@ -112,6 +117,9 @@ func (s *Service) takeNews(ctx context.Context, q Query, src catalog.Source, pos
 				keep = append(keep, p)
 			}
 			if err := s.News.FinishStart(ctx, src, start, keep); err != nil {
+				if errors.Is(err, newsfeed.ErrYield) {
+					return false, true
+				}
 				s.searchFailed(err)
 				return false, true
 			}

@@ -54,6 +54,8 @@ type Service struct {
 	// DirectBusy reports that direct file channels are being read. While that is true, news only
 	// checks posts newer than the last walk, so a daily post is not stuck behind a long history.
 	DirectBusy func() bool
+	// Turn, when set, lets a person's inbox request run before the next news link.
+	Turn *Turn
 
 	mu      sync.Mutex
 	loaded  bool
@@ -170,6 +172,9 @@ func (s *Service) Pass(parent context.Context) bool {
 		return false
 	}
 	ctx = tguser.WithUser(ctx, set.UserID)
+	if s.inboxBusy() {
+		return true
+	}
 	if s.directBusy() {
 		return s.heads(ctx, set)
 	}
@@ -197,8 +202,11 @@ func (s *Service) Pass(parent context.Context) bool {
 	return again
 }
 
-// errYield means direct file channels started a pass, so news stops its history and checks again soon.
-var errYield = errors.New("direct files are reading")
+// ErrYield means news stopped so direct files or an inbox link can use the account.
+var ErrYield = errors.New("direct files are reading")
+
+// errYield is the old name used inside this package.
+var errYield = ErrYield
 
 // errMore means this channel still has history left. The pass comes back after the newer posts.
 var errMore = errors.New("more history")
@@ -236,6 +244,10 @@ var errDailyCap = errors.New("daily limit reached")
 
 func (s *Service) directBusy() bool {
 	return s != nil && s.DirectBusy != nil && s.DirectBusy()
+}
+
+func (s *Service) inboxBusy() bool {
+	return s != nil && s.Turn.InboxWanted()
 }
 
 // heads reads only posts newer than each channel's last walk. It returns true so the caller
@@ -277,6 +289,9 @@ func (s *Service) head(ctx context.Context, src catalog.Source, set Settings) er
 		if err := s.one(ctx, src, hit, set); err != nil {
 			return err
 		}
+		if s.inboxBusy() {
+			return errYield
+		}
 	}
 	if src.Cursor == 0 && page.Highest > src.Watermark {
 		return s.Cat.SaveNewsWalk(ctx, src.ID, catalog.SourceWalk{Watermark: page.Highest, CoveredDays: src.CoveredDays}, "")
@@ -302,6 +317,9 @@ func (s *Service) peek(ctx context.Context, src catalog.Source, set Settings, w 
 			}
 			if err := s.one(ctx, src, hit, set); err != nil {
 				return err
+			}
+			if s.inboxBusy() {
+				return errYield
 			}
 		}
 		if page.Highest > w.ScanTop {
@@ -339,7 +357,7 @@ func (s *Service) walk(ctx context.Context, src catalog.Source, set Settings) er
 			return errMore
 		}
 		pages++
-		if s.directBusy() {
+		if s.directBusy() || s.inboxBusy() {
 			if err := s.Cat.SaveNewsWalk(ctx, src.ID, w, ""); err != nil {
 				return err
 			}
@@ -362,6 +380,12 @@ func (s *Service) walk(ctx context.Context, src catalog.Source, set Settings) er
 			}
 			if err := s.one(ctx, src, hit, set); err != nil {
 				return err
+			}
+			if s.inboxBusy() {
+				if err := s.Cat.SaveNewsWalk(ctx, src.ID, w, ""); err != nil {
+					return err
+				}
+				return errYield
 			}
 		}
 		if done {
@@ -397,6 +421,11 @@ func (s *Service) OpenStart(ctx context.Context, src catalog.Source, hit tguser.
 	if s == nil || s.Cat == nil || s.Open == nil {
 		return nil, errors.New("news resolver is not available")
 	}
+	unlock, okTurn := s.Turn.News(ctx)
+	if !okTurn {
+		return nil, errYield
+	}
+	defer unlock()
 	set, err := s.Settings(ctx)
 	if err != nil {
 		return nil, err
@@ -453,6 +482,11 @@ func (s *Service) FinishStart(ctx context.Context, src catalog.Source, hit tguse
 	if s == nil || s.Cat == nil {
 		return errors.New("news resolver is not available")
 	}
+	unlock, err := s.Turn.Hold(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	row, ok, err := s.Cat.GetNewsLink(ctx, hit.URL)
 	if err != nil {
 		return err
@@ -478,6 +512,11 @@ func (s *Service) FinishStart(ctx context.Context, src catalog.Source, hit tguse
 }
 
 func (s *Service) one(ctx context.Context, src catalog.Source, hit tguser.StartHit, set Settings) error {
+	unlock, okTurn := s.Turn.News(ctx)
+	if !okTurn {
+		return errYield
+	}
+	defer unlock()
 	row, ok, err := s.Cat.GetNewsLink(ctx, hit.URL)
 	if err != nil {
 		return err

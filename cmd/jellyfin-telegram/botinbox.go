@@ -10,14 +10,19 @@ import (
 	"github.com/Aryan-mor/jellyfin-telegram/internal/indexer"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/jellyfin"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/media"
+	"github.com/Aryan-mor/jellyfin-telegram/internal/newsfeed"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/tgpool"
 	"github.com/Aryan-mor/jellyfin-telegram/internal/tguser"
 )
 
 // startBotInbox lets people send videos to the bots. The result carries a mark after each added
 // file, so the sync loop probes it and prepares its subtitles without waiting for its next turn.
-func startBotInbox(ctx context.Context, cfg config.Config, envPath string, pool *tgpool.Pool, cat *catalog.Catalog, users *tguser.Manager, hub *groupHub, idx *indexer.Indexer, log *slog.Logger) <-chan struct{} {
+func startBotInbox(ctx context.Context, cfg config.Config, envPath string, pool *tgpool.Pool, cat *catalog.Catalog, users *tguser.Manager, hub *groupHub, idx *indexer.Indexer, resolver *newsfeed.Resolver, turn *newsfeed.Turn, log *slog.Logger) <-chan struct{} {
 	added := make(chan struct{}, 1)
+	if err := clearHeld(ctx, cat, pool); err != nil {
+		log.Warn("cannot clear staging posts", "err", err)
+	}
+	fetch := &linkFetch{users: users, pool: pool, cat: cat, resolver: resolver, turn: turn}
 	var jf *jellyfin.Client
 	var titles botinbox.Titles
 	if cfg.JellyfinEnabled() {
@@ -52,6 +57,17 @@ func startBotInbox(ctx context.Context, cfg config.Config, envPath string, pool 
 		},
 		Allowed: func(userID int64, username string) bool {
 			return signedIn(users, userID) || botinbox.LoadSenders(envPath).Allows(userID, username)
+		},
+		Fetch: fetch.Open,
+		NewsWait: func() {
+			if turn != nil {
+				turn.Ask()
+			}
+		},
+		NewsDone: func() {
+			if turn != nil {
+				turn.Release()
+			}
 		},
 	})
 	go svc.Run(ctx)

@@ -925,3 +925,26 @@ func TestClaimShrinksAPackedCaption(t *testing.T) {
 		t.Fatalf("no subtitle claim:\n%s", got)
 	}
 }
+
+func TestHeldStagingPostIsNotTaken(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld()
+	w.put(film(10, 1000, "The Matrix (1999).mkv", "staging"))
+	svc := newInstall(t, w, 11, newKey(t))
+	if err := svc.Cat.HoldMsg(ctx, 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	open, err := svc.Cat.OpenInbox(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(open) != 0 {
+		t.Fatalf("held post was queued: %v", open)
+	}
+	if strings.Contains(caption(w, 10), "Review") {
+		t.Fatalf("held post was claimed:\n%s", caption(w, 10))
+	}
+}

@@ -3,7 +3,7 @@ module github.com/Aryan-mor/jellyfin-telegram
 go 1.26.0
 
 require (
-	github.com/Aryan-mor/telegram-file-resolver v0.0.0-20261108105341-c835c20b9571
+	github.com/Aryan-mor/telegram-file-resolver v0.0.0-20261222130538-a8bb09f65776
 	github.com/abadojack/whatlanggo v1.0.1
 	github.com/gotd/td v0.163.0
 	github.com/joho/godotenv v1.5.1
