@@ -351,6 +351,7 @@ service.
 |---|---|
 | Overview | See the addresses, the apps, and whether a restart is waiting |
 | Sign in details | Copy the Jellyfin and Seerr passwords |
+| Addresses | Copy the home and Tailscale addresses, and the code for this app on another computer |
 | Main channel | Change the library channel |
 | Mirrors | Create a channel, or add one you already have, and choose what is copied there |
 | Shared library | Share the library with another group |
@@ -365,7 +366,6 @@ service.
 | News | Watch channels that post a bot link instead of the film |
 | Local files | Add folders of videos on this computer and upload what you choose |
 | Upload pace | Set how fast and when files go to Telegram |
-| Away from home | Follow the steps to reach Jellyfin from another network |
 
 Local files stays hidden until that feature is on. Direct files, News and Upload pace stay hidden
 until a Telegram account is signed in. Creating a mirror or a bot, and making a mirror public

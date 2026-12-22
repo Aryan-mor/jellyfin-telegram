@@ -36,7 +36,7 @@ export const AwayPage = () => {
   const { addresses } = useService();
   return (
     <Page
-      title={t("Away from home")}
+      title={t("Addresses")}
       text={t(
         "At home, open an address tagged At home. Away from home, use Tailscale. It is a private network between your own devices. Nothing is published on the public internet.",
       )}

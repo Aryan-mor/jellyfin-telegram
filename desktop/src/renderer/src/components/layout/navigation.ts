@@ -71,7 +71,7 @@ export const navigation = (state: ServiceState): NavGroup[] => [
     items: [
       { path: "/", label: t("Overview"), icon: Home },
       { path: "/sign-in-details", label: t("Sign in details"), icon: KeyRound },
-      { path: "/away", label: t("Away from home"), icon: Globe },
+      { path: "/away", label: t("Addresses"), icon: Globe },
     ],
   },
   {

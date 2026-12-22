@@ -49,7 +49,7 @@ export const RemoteForm = () => {
     >
       <p className="text-sm text-muted-foreground">
         {t(
-          "On the computer where the service runs, open this app, then Away from home. It shows the address and copies the code.",
+          "On the computer where the service runs, open this app, then Addresses. It shows the address and copies the code.",
         )}
       </p>
       <Field label={t("Address")}>
