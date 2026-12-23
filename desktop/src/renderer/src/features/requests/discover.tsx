@@ -1,0 +1,177 @@
+import { Plus } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
+import { Notice } from "@/components/notice";
+import { EmptyNote, ErrorNote, Section } from "@/components/page";
+import { Pages } from "@/components/pages";
+import { StatusBadge } from "@/components/status-badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { messageOf, useAction } from "@/hooks/use-action";
+import { useSettled } from "@/hooks/use-settled";
+import { t } from "@/lib/i18n";
+import { create } from "@/lib/service";
+import { useDiscover, useRefreshRequests, type Search } from "./queries";
+import { RequestStatusBadge } from "./request-status";
+import type { Discovered } from "./schema";
+import { kindAndYear, Poster } from "./title";
+
+const TYPES = ["all", "movie", "tv"] as const;
+
+const isType = (value: string): value is Search["type"] => TYPES.some((type) => type === value);
+
+/** A title that failed can be asked for again, and a show that lacks episodes can be completed. */
+const canRequest = ({ inLibrary, partial, requestStatus }: Discovered) =>
+  requestStatus === "failed" || (requestStatus === undefined && (!inLibrary || partial));
+
+const Availability = ({ inLibrary, partial, requestStatus }: Discovered) => {
+  if (requestStatus !== undefined) {
+    return <RequestStatusBadge status={requestStatus} />;
+  }
+  if (!inLibrary) {
+    return null;
+  }
+  return partial ? (
+    <StatusBadge tone="warn">{t("Partly in the library")}</StatusBadge>
+  ) : (
+    <StatusBadge tone="ok">{t("In the library")}</StatusBadge>
+  );
+};
+
+const RequestButton = ({ item }: { item: Discovered }) => {
+  const refresh = useRefreshRequests();
+  const { busy, start } = useAction<"request">();
+  const { mediaType, tmdbId, title, year, posterPath } = item;
+  const request = async () => {
+    await create("/panel/requests", { mediaType, tmdbId, title, year, posterPath });
+    toast(t("Requested {{title}}", { title }));
+    await refresh();
+  };
+  return (
+    <Button
+      size="sm"
+      aria-label={t("Request {{title}}", { title })}
+      loading={busy !== null}
+      onClick={() => {
+        start("request", request);
+      }}
+    >
+      {busy === null && <Plus />}
+      {t("Request")}
+    </Button>
+  );
+};
+
+const Result = ({ item }: { item: Discovered }) => (
+  <li className="flex gap-3 rounded-lg border bg-background p-3">
+    <Poster mediaType={item.mediaType} posterPath={item.posterPath} className="w-16 self-start" />
+    <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
+      <h3 className="w-full truncate text-sm font-semibold" title={item.title}>
+        {item.title}
+      </h3>
+      <p className="text-xs text-muted-foreground">{kindAndYear(item)}</p>
+      <p className="line-clamp-2 text-xs text-muted-foreground">{item.overview}</p>
+      <div className="mt-auto flex flex-wrap items-center gap-2 pt-1 pb-0.5">
+        <Availability {...item} />
+        {canRequest(item) && <RequestButton item={item} />}
+      </div>
+    </div>
+  </li>
+);
+
+const Results = ({ search, onPage }: { search: Search; onPage: (page: number) => void }) => {
+  const { data, error, isPlaceholderData } = useDiscover(search);
+  if (search.query === "") {
+    return null;
+  }
+  if (error) {
+    return <ErrorNote>{messageOf(error)}</ErrorNote>;
+  }
+  if (!data) {
+    return <EmptyNote>{t("Loading")}</EmptyNote>;
+  }
+  return (
+    <>
+      {data.items.length === 0 ? (
+        <EmptyNote>{t("Nothing found")}</EmptyNote>
+      ) : (
+        <ul className="grid gap-3 md:grid-cols-2" aria-busy={isPlaceholderData}>
+          {data.items.map((item) => (
+            <Result key={`${item.mediaType}:${item.tmdbId}`} item={item} />
+          ))}
+        </ul>
+      )}
+      {data.pages > 1 && (
+        <Pages page={search.page} pages={data.pages} disabled={isPlaceholderData} onPage={onPage} />
+      )}
+    </>
+  );
+};
+
+const SearchForm = () => {
+  const [typed, setTyped] = useState("");
+  const [type, setType] = useState<Search["type"]>("all");
+  const query = useSettled(typed.trim());
+  // Another search starts at its first page again.
+  const [turned, setTurned] = useState({ query, type, page: 1 });
+  const page = turned.query === query && turned.type === type ? turned.page : 1;
+  const names = { all: t("All"), movie: t("Movies"), tv: t("Shows") };
+  return (
+    <Tabs
+      className="gap-4"
+      value={type}
+      onValueChange={(next) => {
+        if (isType(next)) {
+          setType(next);
+        }
+      }}
+    >
+      <div className="flex flex-wrap gap-2">
+        <Input
+          type="search"
+          className="min-w-48 flex-1"
+          aria-label={t("Search for a film or series")}
+          placeholder={t("Search for a film or series")}
+          value={typed}
+          onChange={(event) => {
+            setTyped(event.target.value);
+          }}
+        />
+        <TabsList>
+          {TYPES.map((option) => (
+            <TabsTrigger key={option} value={option}>
+              {names[option]}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </div>
+      <TabsContent value={type} className="space-y-4 empty:hidden">
+        <Results
+          search={{ query, type, page }}
+          onPage={(next) => {
+            setTurned({ query, type, page: next });
+          }}
+        />
+      </TabsContent>
+    </Tabs>
+  );
+};
+
+/** Finds a title and asks for it. */
+export const Discover = ({ tmdbConfigured }: { tmdbConfigured: boolean }) => (
+  <Section
+    title={t("Discover and request")}
+    text={t("Kino searches Telegram for a requested title and adds it to your library.")}
+  >
+    {tmdbConfigured ? (
+      <SearchForm />
+    ) : (
+      <Notice tone="warn">
+        {t(
+          "Searching for titles needs a TMDB key. Add TMDB_API_KEY to the settings file of the service, then restart it.",
+        )}
+      </Notice>
+    )}
+  </Section>
+);

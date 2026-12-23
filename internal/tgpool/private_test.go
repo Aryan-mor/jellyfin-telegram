@@ -1,0 +1,112 @@
+package tgpool
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/gotd/td/tg"
+)
+
+func newMessage(id int, from int64, text string) *tg.UpdateNewMessage {
+	return &tg.UpdateNewMessage{
+		Message: &tg.Message{ID: id, PeerID: &tg.PeerUser{UserID: from}, Message: text}, Pts: id, PtsCount: 1,
+	}
+}
+
+func openInbox(t *testing.T, dir string) (*inbox, *[]Private) {
+	t.Helper()
+	in := newInbox(9, dir)
+	got := &[]Private{}
+	in.listen(func(p Private) { *got = append(*got, p) })
+	return in, got
+}
+
+// fakeUpdates answers the catch-up calls.
+type fakeUpdates struct {
+	state tg.UpdatesState
+	diffs []tg.UpdatesDifferenceClass
+	asked []int
+}
+
+func (f *fakeUpdates) UpdatesGetState(context.Context) (*tg.UpdatesState, error) {
+	return &f.state, nil
+}
+
+func (f *fakeUpdates) UpdatesGetDifference(_ context.Context, r *tg.UpdatesGetDifferenceRequest) (tg.UpdatesDifferenceClass, error) {
+	f.asked = append(f.asked, r.Pts)
+	if len(f.diffs) == 0 {
+		return nil, errors.New("asked too often")
+	}
+	next := f.diffs[0]
+	f.diffs = f.diffs[1:]
+	return next, nil
+}
+
+func TestInboxReadsPrivateMessagesOnly(t *testing.T) {
+	in, got := openInbox(t, t.TempDir())
+	in.handle(&tg.Updates{
+		Users: []tg.UserClass{&tg.User{ID: 5, Username: "sam", AccessHash: 77}},
+		Updates: []tg.UpdateClass{
+			&tg.UpdateNewChannelMessage{Message: &tg.Message{ID: 1, PeerID: &tg.PeerChannel{ChannelID: 3}, Message: "post"}},
+			newMessage(10, 5, "603"),
+			&tg.UpdateNewMessage{Message: &tg.Message{ID: 11, Out: true, PeerID: &tg.PeerUser{UserID: 5}}, Pts: 11, PtsCount: 1},
+			&tg.UpdateBotCallbackQuery{QueryID: 8, UserID: 5, MsgID: 10, Data: []byte("m:1:603")},
+		},
+	})
+	in.handle(&tg.UpdateShortMessage{ID: 12, UserID: 5, Message: "short", Pts: 12, PtsCount: 1})
+	in.handle(&tg.UpdateShort{Update: newMessage(12, 5, "short")})
+	if len(*got) != 3 {
+		t.Fatalf("got %+v", *got)
+	}
+	first, button, short := (*got)[0], (*got)[1], (*got)[2]
+	if first.Username != "sam" || first.BotID != 9 || first.Text != "603" || button.Button != "m:1:603" || short.Text != "short" {
+		t.Errorf("got %+v", *got)
+	}
+	if in.hash(5) != 77 {
+		t.Errorf("the access hash was not kept")
+	}
+}
+
+func TestInboxReadsWhatItMissed(t *testing.T) {
+	dir := t.TempDir()
+	in, got := openInbox(t, dir)
+	first := &fakeUpdates{state: tg.UpdatesState{Pts: 10, Date: 1}}
+	if err := in.catchUp(t.Context(), first); err != nil || len(*got) != 0 || len(first.asked) != 0 {
+		t.Fatalf("the first run answered old messages: %+v, %v", *got, err)
+	}
+	if gap := in.handle(&tg.UpdateShort{Update: newMessage(11, 5, "a")}); gap {
+		t.Error("the next message is not a gap")
+	}
+	if gap := in.handle(&tg.UpdateShort{Update: newMessage(13, 5, "c")}); !gap {
+		t.Error("a skipped number is a gap")
+	}
+
+	again, late := openInbox(t, dir)
+	missed := &fakeUpdates{diffs: []tg.UpdatesDifferenceClass{
+		&tg.UpdatesDifferenceSlice{
+			NewMessages:       []tg.MessageClass{newMessage(12, 5, "b").Message},
+			IntermediateState: tg.UpdatesState{Pts: 12},
+		},
+		&tg.UpdatesDifference{NewMessages: []tg.MessageClass{newMessage(13, 5, "c").Message}, State: tg.UpdatesState{Pts: 13}},
+	}}
+	if err := again.catchUp(t.Context(), missed); err != nil {
+		t.Fatal(err)
+	}
+	if len(*late) != 2 || (*late)[0].Text != "b" || (*late)[1].Text != "c" {
+		t.Errorf("missed messages %+v", *late)
+	}
+	if len(missed.asked) != 2 || missed.asked[0] != 11 || missed.asked[1] != 12 {
+		t.Errorf("asked from %v", missed.asked)
+	}
+	if again.state.Pts != 13 {
+		t.Errorf("mark at %d", again.state.Pts)
+	}
+}
+
+func TestInboxLeavesMessagesWhenNobodyListens(t *testing.T) {
+	in := newInbox(9, t.TempDir())
+	if in.handle(&tg.UpdateShort{Update: newMessage(1, 5, "a")}) || len(in.seen) != 0 {
+		t.Error("a message was used up with nobody to answer it")
+	}
+}

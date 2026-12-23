@@ -1,0 +1,36 @@
+# Secrets and sessions
+.env
+.env.*
+!.env.example
+.build.local
+panel.code
+/data/
+*.db
+*.db-shm
+*.db-wal
+*.session
+
+# Generated library
+/library/
+
+# Build output
+/kino
+/kino.exe
+/bin/
+/desktop/release/
+
+# Local tool settings
+.claude/
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
+
+# graphify knowledge graph (rebuild with: graphify update .)
+/graphify-out/
+
+# Backups the build leaves next to the binary
+*.exe~

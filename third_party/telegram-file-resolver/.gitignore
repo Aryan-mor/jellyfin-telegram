@@ -1,0 +1,11 @@
+# Login sessions and state. A session file is a login for your Telegram account.
+data/
+*.session
+session.json
+.env
+*.exe
+
+# graphify knowledge graph and assistant files (rebuild with: graphify update .)
+graphify-out/
+.claude/
+CLAUDE.md

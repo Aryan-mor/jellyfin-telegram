@@ -1,0 +1,38 @@
+appId: io.github.aryan-mor.kino
+productName: Kino
+copyright: Aryan Moradi
+directories:
+  output: dist
+# Everything the app uses is bundled into out/, so no node_modules are packed.
+files:
+  - out/**
+  - package.json
+extraResources:
+  - from: THIRD-PARTY-NOTICES.md
+    to: THIRD-PARTY-NOTICES.md
+electronLanguages:
+  - en-US
+  - de
+  - fa
+  - tr
+# The service program is kino.exe, and its scripts stop every process with that name.
+win:
+  executableName: kino-desktop
+  target: nsis
+nsis:
+  oneClick: true
+  perMachine: false
+  artifactName: kino-desktop-windows-${arch}.${ext}
+linux:
+  executableName: kino-desktop
+  target: AppImage
+  category: AudioVideo
+  artifactName: kino-desktop-linux-${arch}.${ext}
+mac:
+  executableName: kino-desktop
+  target:
+    - dmg
+    - zip
+  category: public.app-category.video
+  identity: null
+  artifactName: kino-desktop-macos-${arch}.${ext}

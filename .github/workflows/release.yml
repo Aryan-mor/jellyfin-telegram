@@ -1,0 +1,143 @@
+name: Release
+
+# pnpm release:stable and pnpm release:nightly start this. Stable is the release GitHub calls
+# latest. Nightly is a prerelease, so a stable install never sees it.
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Who should be offered this update
+        required: true
+        type: choice
+        options:
+          - stable
+          - nightly
+      version:
+        description: "Version without v. Stable: 1.0.44. Nightly: 1.0.45-nightly.2"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build ${{ matrix.goos }}-${{ matrix.goarch }}
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ github.event.inputs.version }}
+      CHANNEL: ${{ github.event.inputs.channel }}
+    strategy:
+      matrix:
+        include:
+          - { goos: windows, goarch: amd64 }
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: darwin, goarch: amd64 }
+          - { goos: darwin, goarch: arm64 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: build
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+          # Optional repository secrets. With them, "Automatic" setup needs no api_id typed in.
+          API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          if [ "$CHANNEL" = stable ]; then
+            printf '%s\n' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "stable version must look like 1.0.44"; exit 1; }
+          elif [ "$CHANNEL" = nightly ]; then
+            printf '%s\n' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]+$' || { echo "nightly version must look like 1.0.44-nightly.2"; exit 1; }
+          else
+            echo "bad channel: $CHANNEL"; exit 1
+          fi
+          mod=github.com/Aryan-mor/kino/internal
+          ext=""; [ "$GOOS" = windows ] && ext=".exe"
+          mkdir -p dist
+          go build -trimpath -ldflags "-s -w -X $mod/version.Version=$VERSION -X $mod/version.Channel=$CHANNEL -X $mod/config.DefaultAPIID=$API_ID -X $mod/config.DefaultAPIHash=$API_HASH" \
+            -o "dist/kino$ext" ./cmd/kino
+          cd dist
+          if [ "$GOOS" = windows ]; then
+            zip "kino-windows-$GOARCH.zip" kino.exe
+          else
+            tar czf "kino-$GOOS-$GOARCH.tar.gz" kino
+          fi
+          rm -f kino kino.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: build-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+
+  desktop:
+    name: desktop ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ github.event.inputs.version }}
+    strategy:
+      matrix:
+        # Each installer is built on its own system, because the packager runs programs made for it.
+        include:
+          - { name: windows-x64, runner: windows-latest, target: --win --x64 }
+          - { name: linux-x64, runner: ubuntu-latest, target: --linux --x64 }
+          - { name: linux-arm64, runner: ubuntu-24.04-arm, target: --linux --arm64 }
+          - { name: macos-arm64, runner: macos-latest, target: --mac --arm64 }
+          - { name: macos-x64, runner: macos-latest, target: --mac --x64 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: desktop/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+      - name: install
+        working-directory: desktop
+        run: pnpm install --frozen-lockfile
+      - name: package
+        working-directory: desktop
+        shell: bash
+        run: pnpm package ${{ matrix.target }} -c.extraMetadata.version="$VERSION"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.name }}
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.AppImage
+            desktop/dist/*.dmg
+            desktop/dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [build, desktop]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ github.event.inputs.version }}
+      CHANNEL: ${{ github.event.inputs.channel }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp install.ps1 install.sh install-windows.cmd install-nightly-windows.cmd dist/
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          mark=(--latest)
+          if [ "$CHANNEL" = nightly ]; then mark=(--prerelease); fi
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "v$VERSION" --generate-notes "${mark[@]}" *

@@ -1,0 +1,128 @@
+:root {
+  --radius: 0.75rem;
+  --background: #fffdfa;
+  --foreground: #2b2723;
+  --card: #ffffff;
+  --card-foreground: #2b2723;
+  --popover: #ffffff;
+  --popover-foreground: #2b2723;
+  --primary: #ff6b5e;
+  --primary-foreground: #3a0d08;
+  --primary-edge: #cf4639;
+  --key-edge: #dccfbe;
+  --secondary: #f4eee6;
+  --secondary-foreground: #2b2723;
+  --muted: #f4eee6;
+  --muted-foreground: #6f665c;
+  --accent: #ffe9e5;
+  --accent-foreground: #b5362a;
+  --destructive: #c4283a;
+  --success: #2f9e68;
+  --warning: #c98a1b;
+  --border: #e8dfd3;
+  --input: #d5cabc;
+  --ring: #ff6b5e;
+  --sidebar: #f6f1ea;
+  --brand-from: #ff9385;
+  --brand-to: #ff6b5e;
+  --chart-1: #e2574a;
+  --chart-2: #2b8f86;
+  --chart-3: #4b74b8;
+  --chart-4: #c98a1b;
+  --chart-5: #8d5fa8;
+
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--accent-foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+}
+
+.dark {
+  --background: #211f1d;
+  --foreground: #f3eee8;
+  --card: #2a2725;
+  --card-foreground: #f3eee8;
+  --popover: #2a2725;
+  --popover-foreground: #f3eee8;
+  --primary: #ff6b5e;
+  --primary-foreground: #3a0d08;
+  --primary-edge: #b83c30;
+  --key-edge: #121110;
+  --secondary: #36322f;
+  --secondary-foreground: #f3eee8;
+  --muted: #1a1816;
+  --muted-foreground: #b0a79d;
+  --accent: #46302b;
+  --accent-foreground: #ff9d92;
+  --destructive: #e5484d;
+  --success: #4fbf87;
+  --warning: #e0ac4b;
+  --border: #3a3633;
+  --input: #4b4642;
+  --ring: #ff6b5e;
+  --sidebar: #191716;
+  --brand-from: #ff9385;
+  --brand-to: #ff6b5e;
+  --chart-1: #ff8478;
+  --chart-2: #4fb8ad;
+  --chart-3: #7fa3e0;
+  --chart-4: #e0ac4b;
+  --chart-5: #b98fd3;
+}
+
+@theme inline {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font-rtl: "Vazirmatn Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --color-primary-edge: var(--primary-edge);
+  --color-key-edge: var(--key-edge);
+  --color-brand-from: var(--brand-from);
+  --color-brand-to: var(--brand-to);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  /* The plain tones are too light for small text on their own tint. */
+  --color-success-text: color-mix(in oklab, var(--success) 60%, var(--foreground));
+  --color-warning-text: color-mix(in oklab, var(--warning) 55%, var(--foreground));
+  --shadow-key: 0 2px 0 0 var(--key-edge);
+  --shadow-key-primary: 0 2px 0 0 var(--primary-edge);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
