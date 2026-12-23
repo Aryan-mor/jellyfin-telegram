@@ -5,6 +5,7 @@ import { SignInFirst } from "@/features/accounts/sign-in-first";
 import { useAutomation } from "@/features/service/automation";
 import { useKinoInfo } from "@/features/service/kino-info";
 import { useService } from "@/features/service/use-service";
+import { QuickConnectCard } from "@/features/users/quick-connect-card";
 import { messageOf } from "@/hooks/use-action";
 import { t } from "@/lib/i18n";
 import { ConnectCard } from "./connect-card";
@@ -44,6 +45,7 @@ export const OverviewPage = () => {
       {state.telegram.length === 0 && <SignInFirst />}
       <Stats state={state} info={info} />
       {error && <ErrorNote>{messageOf(error)}</ErrorNote>}
+      {info && <QuickConnectCard />}
       {info && <ConnectCard info={info} />}
       <AutomationCard paused={state.paused} />
     </Page>

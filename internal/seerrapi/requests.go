@@ -62,8 +62,14 @@ type requestDTO struct {
 	ModifiedBy    *userDTO           `json:"modifiedBy"`
 }
 
+// deletedUser stands in for an account that is gone. Apps read the name without checking for one.
+var deletedUser = userDTO{DisplayName: "Deleted user", UserType: userTypeJellyfin}
+
 func (k *known) request(r *Request) requestDTO {
 	by := k.people[r.RequestedBy]
+	if by == nil {
+		by = &deletedUser
+	}
 	out := requestDTO{
 		ID: r.ID, Status: r.Status.request(), Type: r.Type, CreatedAt: stamp(r.Created), UpdatedAt: stamp(r.Updated),
 		Media: k.plainMedia(r.key()), Seasons: []requestSeasonDTO{}, SeasonCount: len(r.Seasons), RequestedBy: by, ModifiedBy: by,

@@ -60,7 +60,12 @@ var (
 	// ErrBadLogin means the name or the password is wrong. It does not say which.
 	ErrBadLogin = errors.New("wrong user name or password")
 	// ErrLocked means too many wrong passwords in a row.
-	ErrLocked = errors.New("too many wrong passwords, wait a minute")
+	ErrLocked     = errors.New("too many wrong passwords, wait a minute")
+	errNoPassword = errors.New("a user needs a name and a password")
+	// ErrNoUser means there is no such account.
+	ErrNoUser = errors.New("no such user")
+	// ErrLastAdmin means a change would leave nobody who may manage the server.
+	ErrLastAdmin = errors.New("the last administrator has to stay one")
 	// ErrNoToken means a token is missing or unknown.
 	ErrNoToken = errors.New("unknown token")
 )
@@ -141,7 +146,7 @@ func scanUser(row interface{ Scan(...any) error }, more ...any) (User, error) {
 func (s *Store) CreateUser(ctx context.Context, name, password string, admin bool) (User, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || password == "" {
-		return User{}, errors.New("a user needs a name and a password")
+		return User{}, errNoPassword
 	}
 	hash, err := hashPassword(password)
 	if err != nil {

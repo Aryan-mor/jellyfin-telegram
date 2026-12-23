@@ -86,12 +86,23 @@ Expand-Archive $zip -DestinationPath $dir -Force
 Remove-Item $zip
 
 # Start at logon, from the install folder (the program keeps .env, data and library there).
+# A task that already runs this program stays: "kino autostart" may have made it start with the computer.
 $task = 'kino'
-$action = New-ScheduledTaskAction -Execute $exe -Argument 'serve' -WorkingDirectory $dir
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
-$settings.Hidden = $true
-Register-ScheduledTask -TaskName $task -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
+$existing = Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
+if (-not $existing -or $existing.Actions[0].Execute -ne $exe) {
+  $action = New-ScheduledTaskAction -Execute $exe -Argument 'serve' -WorkingDirectory $dir
+  $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+  $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+  $settings.Hidden = $true
+  try {
+    Register-ScheduledTask -TaskName $task -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
+  } catch {
+    if (-not $existing) { throw }
+    # An administrator made the task for a program in another folder. Only an administrator may change it.
+    Write-Host "The start with Windows still belongs to $($existing.Actions[0].Execute)"
+    Write-Host "To change it to this one, run: & '$exe' autostart"
+  }
+}
 
 # Older versions opened the settings in the browser with this shortcut.
 foreach ($folder in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {

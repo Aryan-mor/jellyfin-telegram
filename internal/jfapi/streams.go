@@ -270,7 +270,7 @@ func (s *Server) source(ctx context.Context, n *node, v version, withExternal bo
 		Protocol: "File", ID: v.ID, Path: displayPath(f), Type: "Default", Container: kind, Size: f.Size,
 		Name: firstOf(subtitles.FileQuality(f.FileName, f.Caption), f.FileName, n.Name), ETag: v.ID,
 		RunTimeTicks: int64(seconds) * ticksPerSecond, SupportsDirectStream: true, SupportsDirectPlay: true,
-		SupportsProbing: true, VideoType: "VideoFile", MediaStreams: streams, MediaAttachments: []struct{}{},
+		SupportsProbing: true, HasSegments: true, VideoType: "VideoFile", MediaStreams: streams, MediaAttachments: []struct{}{},
 		Formats: []string{}, RequiredHTTPHeaders: map[string]string{}, TranscodingProtocol: "http",
 		DirectStreamURL: withToken("/Videos/"+n.ID+"/stream."+kind+"?static=true&mediaSourceId="+v.ID, token),
 	}

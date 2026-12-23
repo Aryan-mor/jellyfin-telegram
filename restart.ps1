@@ -37,20 +37,35 @@ if ($Build -or -not (Test-Path $exe)) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
-Get-CimInstance Win32_Process -Filter "Name = 'kino.exe'" | ForEach-Object {
-    if ($_.CommandLine -match 'serve') {
-        Write-Host "stopping $($_.ProcessId)"
-        Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+# A copy without a command serves too. The other commands end by themselves.
+function Get-RunningServer {
+    Get-CimInstance Win32_Process -Filter "Name = 'kino.exe'" |
+        Where-Object { $_.CommandLine -notmatch '\s(check|bench|autostart)(\s|$)' }
+}
+
+foreach ($server in Get-RunningServer) {
+    Write-Host "stopping $($server.ProcessId)"
+    $process = Get-Process -Id $server.ProcessId -ErrorAction SilentlyContinue
+    if (-not $process) { continue }
+    Stop-Process -InputObject $process -Force
+    if (-not $process.WaitForExit(20000)) {
+        throw "kino ($($server.ProcessId)) is still running. Close it, then run this again."
     }
 }
 
-$deadline = (Get-Date).AddSeconds(20)
-do {
-    $busy = Get-NetTCPConnection -LocalPort 8099 -State Listen -ErrorAction SilentlyContinue
-    if (-not $busy) { break }
-    Start-Sleep -Milliseconds 400
-} while ((Get-Date) -lt $deadline)
-
 Write-Host "starting $exe"
-& $exe serve
-exit $LASTEXITCODE
+# The task keeps kino hidden and brings it back after a crash. Without one, kino makes it now.
+$task = Get-ScheduledTask -TaskName 'kino' -ErrorAction SilentlyContinue
+$started = $false
+if ($task -and $task.Actions[0].Execute -eq $exe) {
+    try { $task | Start-ScheduledTask; $started = $true } catch { Write-Host "the task did not start: $_" }
+}
+if (-not $started) {
+    Start-Process -FilePath $exe -ArgumentList 'serve' -WorkingDirectory $root -WindowStyle Hidden
+}
+
+Start-Sleep -Seconds 5
+if (-not (Get-RunningServer | Where-Object { $_.ExecutablePath -eq $exe })) {
+    throw 'kino stopped at once. The reason is at the end of data\kino.log.'
+}
+Write-Host 'kino runs in the background. This window can be closed. Log: data\kino.log'

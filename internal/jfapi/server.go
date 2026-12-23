@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"path"
@@ -19,9 +20,14 @@ import (
 	"github.com/Aryan-mor/kino/internal/media"
 )
 
-// Streamer sends a file with byte ranges. *gateway.FileServer does.
+// Streamer reads the files of the library. *gateway.FileServer does.
 type Streamer interface {
+	// ServeFile sends a file with byte ranges.
 	ServeFile(w http.ResponseWriter, r *http.Request, f media.File)
+	// Open reads parts of a file.
+	Open(ctx context.Context, f media.File) io.ReaderAt
+	// Warm fetches what a player needs to start a file.
+	Warm(ctx context.Context, f media.File) error
 }
 
 // Options configures the server.
@@ -55,6 +61,8 @@ type Server struct {
 	lib     *library
 	details *details
 	logins  *limiter
+	quick   *quickConnect
+	warmed  *warmed
 	images  singleflight.Group
 	// imageBase is the TMDB image server. Tests point it elsewhere.
 	imageBase string
@@ -80,6 +88,8 @@ func New(ctx context.Context, o Options) (*Server, error) {
 		opts: o, id: id, store: o.Store, subs: o.Subtitles, details: known, log: o.Log, imageBase: tmdbImages,
 		lib:    &library{sources: o.Files, secret: []byte(key)},
 		logins: &limiter{seen: map[string]failures{}, now: time.Now},
+		quick:  newQuickConnect(),
+		warmed: &warmed{last: map[string]int64{}},
 	}
 	s.handler = s.routes()
 	return s, nil
@@ -98,10 +108,14 @@ func (s *Server) routes() http.Handler {
 	open(s.handlePublicInfo, "GET /system/info/public")
 	open(handleBranding, "GET /branding/configuration")
 	open(noContent, "GET /branding/css", "GET /branding/css.css")
-	open(answer(false), "GET /quickconnect/enabled")
+	open(answer(true), "GET /quickconnect/enabled")
+	open(s.handleQuickStart, "POST /quickconnect/initiate", "GET /quickconnect/initiate")
+	open(s.handleQuickState, "GET /quickconnect/connect")
+	open(s.handleQuickLogin, "POST /users/authenticatewithquickconnect")
 	open(s.handlePublicUsers, "GET /users/public")
 	open(s.handleLogin, "POST /users/authenticatebyname")
 
+	user(s.handleQuickApprove, "POST /quickconnect/authorize")
 	user(s.handleInfo, "GET /system/info")
 	user(s.handleEndpoint, "GET /system/endpoint")
 	user(s.adminOnly(s.handleUsers), "GET /users")
@@ -122,6 +136,7 @@ func (s *Server) routes() http.Handler {
 	user(s.handleNextUp, "GET /shows/nextup")
 
 	user(s.handlePlaybackInfo, "GET /items/{itemid}/playbackinfo", "POST /items/{itemid}/playbackinfo")
+	user(s.handleSegments, "GET /mediasegments/{itemid}")
 	media(s.handleStream, "GET /videos/{itemid}/{stream}", "GET /items/{itemid}/download", "GET /items/{itemid}/file")
 	media(s.handleSubtitle, "GET /videos/{itemid}/{sourceid}/subtitles/{index}/{name}",
 		"GET /videos/{itemid}/{sourceid}/subtitles/{index}/{start}/{name}")
@@ -142,7 +157,7 @@ func (s *Server) routes() http.Handler {
 	user(answer(resultOf[itemDTO](nil)), "GET /items/{itemid}/similar", "GET /shows/{itemid}/similar",
 		"GET /movies/{itemid}/similar", "GET /items/{itemid}/intros", "GET /users/{userid}/items/{itemid}/intros",
 		"GET /items/suggestions", "GET /users/{userid}/suggestions", "GET /videos/{itemid}/additionalparts",
-		"GET /mediasegments/{itemid}", "GET /shows/upcoming", "GET /genres", "GET /persons", "GET /studios",
+		"GET /shows/upcoming", "GET /genres", "GET /persons", "GET /studios",
 		"GET /channels", "GET /livetv/channels", "GET /livetv/programs", "GET /livetv/programs/recommended")
 	user(answer([]struct{}{}), "GET /items/{itemid}/specialfeatures", "GET /users/{userid}/items/{itemid}/specialfeatures",
 		"GET /items/{itemid}/localtrailers", "GET /users/{userid}/items/{itemid}/localtrailers",
@@ -172,6 +187,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	folded.URL.Path, folded.URL.RawPath = "/"+strings.TrimPrefix(p, "/"), ""
 	s.handler.ServeHTTP(w, folded)
 }
+
+// ID is the id apps know this server by.
+func (s *Server) ID() string { return s.id }
 
 func (s *Server) adminOnly(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

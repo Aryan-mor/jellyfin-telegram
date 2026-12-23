@@ -12,6 +12,8 @@
 | `internal/library` | Writes `.strm`, `movie.nfo` and `poster.jpg` |
 | `internal/catalog` | SQLite index of files |
 | `internal/jfapi` | The built-in media server. Answers the Jellyfin API from the catalog, with its own users, tokens and progress in SQLite |
+| `internal/discovery` | Answers the network search of Jellyfin apps on UDP 7359 |
+| `internal/backup` | Encrypted copies of `kino.db` in the library channel, and their restore at the next start |
 | `internal/extsubs` | Subtitles a player loads beside a video: posted files, archives and online finds, kept on disk and converted between formats |
 | `internal/prepare` | Measures new files and finds their subtitles when there is no external Jellyfin |
 | `internal/tmdb` | Title, season and picture details from TMDB |
@@ -34,7 +36,8 @@
 
 ## The desktop app
 
-The service runs by itself and starts at logon. The app is only a window to it, so closing or removing
+The service runs by itself and starts at logon. On Windows it makes the task for that when there is none, and
+`kino autostart` changes it to start with the computer. The app is only a window to it, so closing or removing
 the app changes nothing for people who are watching.
 
 - `desktop/src/main` finds the service. On this computer it asks `/panel/session` for the code, which the
@@ -82,6 +85,14 @@ episodes from the library paths the indexer chose. Two files of one film become 
 - **Playback** offers the original file only. Its bytes come from the same engine as `/s/`, so cache,
   read-ahead and pinned blocks behave the same.
 - **Paths** are matched in lower case, because apps differ in how they write them.
+- **Quick Connect** codes live in memory for ten minutes and work once. The app that asks gets a long secret
+  beside the short code, and only the secret can be traded for a token.
+- **Media segments** come from the chapters in the header of an MKV file. They are read when a player first
+  asks, and kept beside the measurements of that file. A title has to match as a whole.
+- **Backup.** `VACUUM INTO` copies the database while it is in use. The copy is packed and sealed with
+  AES-256-GCM. The key is random and is kept in the Saved Messages of a signed-in account, not made from the
+  account id, because every member of the channel can see that id. Nothing is sent before the key is stored
+  there. A restored database is checked, kept beside the present one and put in place at the next start.
 
 The rest of this file about `.strm` files, probing and Jellyfin's caches is about an external Jellyfin.
 

@@ -14,6 +14,7 @@ import {
   Share2,
   Tv,
   UserRound,
+  Users,
   type LucideIcon,
 } from "lucide-react";
 import type { ServiceState } from "@/features/service/schema";
@@ -78,6 +79,7 @@ export const navigation = (state: ServiceState): NavGroup[] => [
   {
     title: t("System"),
     items: [
+      { path: "/users", label: t("Users"), icon: Users },
       {
         path: "/accounts",
         label: t("Accounts"),

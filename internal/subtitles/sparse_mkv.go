@@ -14,6 +14,7 @@ import (
 )
 
 const (
+	idEBML          = 0x1A45DFA3
 	idSegment       = 0x18538067
 	idSeekHead      = 0x114D9B74
 	idSeek          = 0x4DBB
@@ -75,31 +76,35 @@ type cueRef struct {
 	hasRel  bool
 }
 
-func extractMKV(ctx context.Context, r io.ReaderAt, size int64, want []ExtractTrack) (map[int][]byte, error) {
-	id, segData, segSize, unknown, err := pullHead(r, 0, size)
+// openSegment returns where the content of a Matroska file starts and ends.
+func openSegment(r io.ReaderAt, size int64) (start, end int64, err error) {
+	id, data, length, unknown, err := pullHead(r, 0, size)
 	if err != nil {
-		return nil, err
+		return 0, 0, err
 	}
-	if id != 0x1A45DFA3 {
-		return nil, unsupported("missing ebml header")
+	if id != idEBML {
+		return 0, 0, unsupported("missing ebml header")
 	}
 	if unknown {
-		return nil, unsupported("ebml header has no size")
+		return 0, 0, unsupported("ebml header has no size")
 	}
-	segAt := segData + segSize
-	id, segData, segSize, unknown, err = pullHead(r, segAt, size)
+	id, data, length, unknown, err = pullHead(r, data+length, size)
 	if err != nil {
-		return nil, err
+		return 0, 0, err
 	}
 	if id != idSegment {
-		return nil, unsupported("missing segment")
+		return 0, 0, unsupported("missing segment")
 	}
-	segEnd := size
-	if !unknown {
-		segEnd = segData + segSize
-		if segEnd > size {
-			segEnd = size
-		}
+	if unknown {
+		return data, size, nil
+	}
+	return data, min(data+length, size), nil
+}
+
+func extractMKV(ctx context.Context, r io.ReaderAt, size int64, want []ExtractTrack) (map[int][]byte, error) {
+	segData, segEnd, err := openSegment(r, size)
+	if err != nil {
+		return nil, err
 	}
 
 	var (

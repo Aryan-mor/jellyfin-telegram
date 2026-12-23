@@ -1,10 +1,24 @@
 import http from "node:http";
+import * as backup from "./backup.js";
 import * as panel from "./data.js";
 import * as requests from "./requests.js";
 import * as setup from "./setup.js";
+import * as users from "./users.js";
 
-const reads = { ...panel.reads, ...requests.reads, ...setup.reads };
-const changes = { ...panel.changes, ...requests.changes, ...setup.changes };
+const reads = {
+  ...panel.reads,
+  ...requests.reads,
+  ...setup.reads,
+  ...users.reads,
+  ...backup.reads,
+};
+const changes = {
+  ...panel.changes,
+  ...requests.changes,
+  ...setup.changes,
+  ...users.changes,
+  ...backup.changes,
+};
 
 const CODE = "0".repeat(32);
 // Long enough that waitForReturn sees the service leave, short enough that it sees it come back.
@@ -37,7 +51,7 @@ const answerFor = async (request, { pathname, searchParams }, isFirstStart) => {
     return { status: 403, body: { error: "the code is not right" } };
   }
   if (request.method === "POST") {
-    const change = changes[pathname] ?? (() => ({ ok: true }));
+    const change = changes[pathname] ?? users.changeFor(pathname) ?? (() => ({ ok: true }));
     const body = change(await readBody(request));
     if (pathname === "/panel/restart" || pathname === "/panel/update") {
       goAway();
@@ -45,7 +59,7 @@ const answerFor = async (request, { pathname, searchParams }, isFirstStart) => {
     return { status: 200, body };
   }
   if (request.method === "DELETE") {
-    return { status: 200, body: requests.removeRequest(pathname) };
+    return { status: 200, body: users.removeUser(pathname) ?? requests.removeRequest(pathname) };
   }
   const read = reads[pathname];
   return read

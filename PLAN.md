@@ -45,9 +45,13 @@ unless it is asked for.
 Left to do before calling phase 1 finished:
 
 - [ ] Try each app against a real library and fix what it asks for beyond the core endpoints.
-- [ ] Manage users in the desktop app: add, remove, change a password.
-- [ ] Ask for the TMDB key in the setup. Without it there are no posters.
-- [ ] Answer the network search of apps (UDP 7359), so nobody has to type an address.
+- [x] Manage users in the desktop app: add, remove, change a password.
+- [x] Posters without a key of your own. One is built in, and `TMDB_API_KEY` replaces it.
+- [x] Answer the network search of apps (UDP 7359), so nobody has to type an address.
+- [x] Quick Connect, approved in the desktop app.
+- [x] Skip intro from the named chapters of MKV files. MP4 chapters are not read.
+- [x] Read the next episode ahead.
+- [x] Encrypted backup of `kino.db` in the library channel, and its restore.
 - [ ] Send library changes over `/socket`, which only keeps the connection alive today.
 - [ ] Archive embedded subtitles without a Jellyfin. This still runs only with an external one.
 - [ ] Stop writing `.strm` files when no external Jellyfin reads them. The catalog still uses their
@@ -71,7 +75,7 @@ Seerr, Node.js or Jellyfin process runs.
 | Available | Decided by the library alone, whichever way the file got there |
 | Desktop API | `/panel/kino-info`, `/panel/requests` and `/panel/discover` |
 
-- Without `TMDB_API_KEY` there is no discover or search. The API says so instead of failing.
+- Discover and search use the built-in TMDB key, or `TMDB_API_KEY`.
 - Without a signed-in Telegram account a request stays pending.
 - `/api/v1/` is mounted only when no external Seerr runs. `internal/seerr` and the `/seerr/` proxy
   stay for people who run an external Jellyfin.

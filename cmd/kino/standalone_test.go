@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Aryan-mor/kino/internal/backup"
 	"github.com/Aryan-mor/kino/internal/blockstore"
 	"github.com/Aryan-mor/kino/internal/catalog"
 	"github.com/Aryan-mor/kino/internal/config"
@@ -66,7 +67,7 @@ func TestStandaloneServesTheLibraryWithoutJellyfin(t *testing.T) {
 
 	srv := httptest.NewServer(front.Handler(front.Options{Gateway: http.NotFoundHandler(), API: own.api, Requests: own.queue.Handler()}))
 	defer srv.Close()
-	login, err := json.Marshal(map[string]string{"Username": own.login.User, "Pw": own.login.Password})
+	login, err := json.Marshal(map[string]string{"Username": own.credentials().User, "Pw": own.credentials().Password})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +88,7 @@ func TestStandaloneServesTheLibraryWithoutJellyfin(t *testing.T) {
 	}
 
 	// The same address and account serve requests, also when an app leaves a slash at its end.
-	login, err = json.Marshal(map[string]string{"username": own.login.User, "password": own.login.Password})
+	login, err = json.Marshal(map[string]string{"username": own.credentials().User, "password": own.credentials().Password})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,5 +132,34 @@ func TestTitleLookupUsesDefaultKeyAndNeedsNoJellyfin(t *testing.T) {
 		if c.cfg.TMDBAPIKey != "" && got != nil && got.Key != c.cfg.TMDBAPIKey {
 			t.Errorf("expected override key %q, got %q", c.cfg.TMDBAPIKey, got.Key)
 		}
+	}
+}
+
+func TestAFailedRestoreKeepsTheServer(t *testing.T) {
+	cfg := config.Config{DataDir: t.TempDir()}
+	file := databaseFile(cfg)
+	for name, text := range map[string]string{file: "present", file + ".restore": "backup"} {
+		if err := os.WriteFile(name, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A folder that is not empty cannot be removed, so the present database cannot move there.
+	if err := os.MkdirAll(filepath.Join(file+backup.ReplacedSuffix, "in the way"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyRestore(cfg, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(file); err != nil || string(got) != "present" {
+		t.Errorf("the database holds %q, %v", got, err)
+	}
+	if err := os.RemoveAll(file + backup.ReplacedSuffix); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyRestore(cfg, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(file); err != nil || string(got) != "backup" {
+		t.Errorf("the next start left %q, %v", got, err)
 	}
 }

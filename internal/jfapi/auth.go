@@ -69,6 +69,12 @@ func clientParams(r *http.Request) map[string]string {
 	return nil
 }
 
+// deviceOf is the device and the app a request says it comes from.
+func deviceOf(r *http.Request) Device {
+	p := clientParams(r)
+	return Device{ID: p["deviceid"], Name: p["device"], Client: p["client"], Version: p["version"]}
+}
+
 // RequestToken finds the token in any place a Jellyfin client may put it.
 func RequestToken(r *http.Request) string {
 	for _, name := range []string{"X-Emby-Token", "X-MediaBrowser-Token"} {
@@ -108,12 +114,17 @@ func (s *Server) SignIn(r *http.Request, name, password string, device Device) (
 		return User{}, "", err
 	}
 	s.logins.passed(key)
-	token, err := s.store.IssueToken(r.Context(), user.ID, device)
+	token, err := s.signInDevice(r.Context(), user, device)
+	return user, token, err
+}
+
+func (s *Server) signInDevice(ctx context.Context, user User, device Device) (string, error) {
+	token, err := s.store.IssueToken(ctx, user.ID, device)
 	if err != nil {
-		return User{}, "", err
+		return "", err
 	}
 	s.log.Info("user signed in", "user", user.Name, "client", device.Client, "device", device.Name)
-	return user, token, nil
+	return token, nil
 }
 
 // identify puts the session into the request. It returns ErrNoToken for a missing or unknown token.

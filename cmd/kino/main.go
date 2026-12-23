@@ -17,18 +17,22 @@ import (
 	"github.com/Aryan-mor/kino/internal/tgpool"
 )
 
+// defaultEnv is the settings file next to where the program starts.
+const defaultEnv = ".env"
+
 const usage = `Usage: kino [-env FILE] <command> [options]
 
 Commands:
-  serve   Index the channel and serve the library to Jellyfin apps (default)
-  check   Verify the configuration, the bots and the channel, then exit
-  bench   Measure download speed from the channel, then exit
+  serve       Index the channel and serve the library to Jellyfin apps (default)
+  check       Verify the configuration, the bots and the channel, then exit
+  bench       Measure download speed from the channel, then exit
+  autostart   Start kino with Windows, also before anybody signs in
 
 Run "kino bench -h" for bench options.
 `
 
 func main() {
-	env := flag.String("env", ".env", "path to the settings file")
+	env := flag.String("env", defaultEnv, "path to the settings file")
 	verbose := flag.Bool("v", false, "log debug messages")
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	flag.Parse()
@@ -45,6 +49,15 @@ func main() {
 	cmd, args := "serve", []string(nil)
 	if flag.NArg() > 0 {
 		cmd, args = flag.Arg(0), flag.Args()[1:]
+	}
+
+	// This needs no settings. Its second copy runs as an administrator in another folder.
+	if cmd == "autostart" {
+		if err := runAutostart(ctx, *env, args); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	// Read the restart flag before waitForPredecessor clears it. A panel restart

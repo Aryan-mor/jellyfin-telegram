@@ -112,6 +112,8 @@ type Config struct {
 	// ChannelIndexBot is the username of the channel index bot (telegram-channel-index). It defaults
 	// to tgChannelIndexBot, the same way the hashtag index does. "off" turns it off.
 	ChannelIndexBot string
+	// Autostart starts the server with Windows. KINO_AUTOSTART=false leaves that to the person.
+	Autostart bool
 	// TMDBAPIKey is a TMDB v3 key or v4 read token. The built-in media server and the trending
 	// source use it.
 	TMDBAPIKey string
@@ -341,6 +343,7 @@ func Load(envPath string) (Config, error) {
 	c.SearchDenyAfter = getInt("TELEGRAM_SEARCH_DENY_AFTER", 3, fail)
 	c.HashtagIndexBot = hashtagIndexBot(get("HASHTAG_INDEX_BOT", DefaultHashtagIndexBot))
 	c.ChannelIndexBot = hashtagIndexBot(get("CHANNEL_INDEX_BOT", DefaultChannelIndexBot))
+	c.Autostart = !strings.EqualFold(strings.TrimSpace(get("KINO_AUTOSTART", "true")), "false")
 	c.TMDBAPIKey = get("TMDB_API_KEY", "")
 	c.TrendingSearch = strings.EqualFold(get("TRENDING_SEARCH", ""), "true") || get("TRENDING_SEARCH", "") == "1"
 	c.TrendingAllowAdult = strings.EqualFold(get("TRENDING_ALLOW_ADULT", ""), "true")

@@ -14,7 +14,8 @@ const (
 	// serverVersion is the Jellyfin release whose API Kino speaks. Apps refuse versions they do
 	// not know, so this is not Kino's own version.
 	serverVersion = "10.10.7"
-	productName   = "Kino"
+	// ProductName is what apps show as the name of this server.
+	ProductName = "Kino"
 	// maxBitrateTest is the most a client gets when it measures its connection.
 	maxBitrateTest = 10_000_000
 )
@@ -50,7 +51,7 @@ type systemInfo struct {
 
 func (s *Server) publicInfo(r *http.Request) publicInfo {
 	return publicInfo{
-		LocalAddress: front.ClientBase(r), ServerName: productName, Version: serverVersion, ProductName: productName,
+		LocalAddress: front.ClientBase(r), ServerName: ProductName, Version: serverVersion, ProductName: ProductName,
 		OperatingSystem: runtime.GOOS, ID: s.id, Startup: true,
 	}
 }
@@ -117,8 +118,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	p := clientParams(r)
-	device := Device{ID: p["deviceid"], Name: p["device"], Client: p["client"], Version: p["version"]}
+	device := deviceOf(r)
 	user, token, err := s.SignIn(r, body.Username, body.Password, device)
 	switch {
 	case errors.Is(err, ErrLocked):
@@ -132,8 +132,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	s.writeLogin(w, user, token, device)
+}
+
+// writeLogin sends Jellyfin's AuthenticationResult.
+func (s *Server) writeLogin(w http.ResponseWriter, u User, token string, d Device) {
 	writeJSON(w, map[string]any{
-		"User": s.userDTO(user), "AccessToken": token, "ServerId": s.id, "SessionInfo": s.sessionDTO(user, device),
+		"User": s.userDTO(u), "AccessToken": token, "ServerId": s.id, "SessionInfo": s.sessionDTO(u, d),
 	})
 }
 

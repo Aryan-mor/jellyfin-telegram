@@ -34,6 +34,7 @@ const (
 	maxAttachment = 32 << 20
 
 	probeFile    = "probe.json"
+	chaptersFile = "chapters.json"
 	resolvedFile = "resolved.json"
 	indexFile    = "index.json"
 )
@@ -131,6 +132,20 @@ func (s *Store) Probe(f media.File) (info subtitles.Inspection, ok bool) {
 		return info, false
 	}
 	return info, json.Unmarshal(raw, &info) == nil
+}
+
+// SaveChapters keeps the chapters of a video, also when it has none, so they are read once.
+func (s *Store) SaveChapters(f media.File, chapters []subtitles.Chapter) error {
+	return writeJSONFile(s.folder(f), chaptersFile, chapters)
+}
+
+// Chapters returns what SaveChapters kept. ok is false for a video whose chapters were never read.
+func (s *Store) Chapters(f media.File) (chapters []subtitles.Chapter, ok bool) {
+	raw, err := os.ReadFile(filepath.Join(s.folder(f), chaptersFile))
+	if err != nil {
+		return nil, false
+	}
+	return chapters, json.Unmarshal(raw, &chapters) == nil
 }
 
 // folder is keyed by the document, so a replaced video never shows the subtitles of the old one.

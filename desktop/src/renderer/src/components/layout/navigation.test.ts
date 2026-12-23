@@ -20,7 +20,7 @@ it("groups every screen", () => {
     ["General", "Overview", "Requests", "Home videos"],
     ["Telegram storage", "Channel", "Bots", "Sources", "Mirrors", "Shared library"],
     ["Media and automation", "Subtitles", "Auto-add filter", "Upload pace", "Local files"],
-    ["System", "Accounts", "Logs", "Settings"],
+    ["System", "Users", "Accounts", "Logs", "Settings"],
   ]);
 });
 

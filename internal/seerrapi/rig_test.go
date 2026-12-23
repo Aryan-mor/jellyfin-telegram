@@ -144,7 +144,7 @@ func newRig(t *testing.T, withTMDB bool) *rig {
 	r.service, err = New(ctx, options)
 	must(err)
 	r.panel = &Panel{
-		Service: r.service, CredentialsFile: filepath.Join(dir, "kino.db"), AdminUsername: adminName, AdminPassword: password,
+		Service: r.service, CredentialsFile: filepath.Join(dir, "kino.db"), Login: func() jfapi.Login { return jfapi.Login{User: adminName, Password: password} },
 		URLs:  func() []string { return []string{"http://localhost:8099", "http://192.168.1.4:8099"} },
 		Cache: func() (int64, int64) { return 300, 1000 },
 	}

@@ -8,6 +8,7 @@ import { WindowFrame } from "@/components/window-frame";
 import { AccountsPage } from "@/features/accounts/accounts-page";
 import { AutoFilterPage } from "@/features/auto-filter/auto-filter-page";
 import { AwayPage } from "@/features/away/away-page";
+import { BackupPage } from "@/features/backup/backup-page";
 import { BotsPage } from "@/features/bots/bots-page";
 import { ChannelPage } from "@/features/channel/channel-page";
 import { ConnectionPage } from "@/features/connection/connection-page";
@@ -25,6 +26,7 @@ import { SourcesPage } from "@/features/sources/sources-page";
 import { SubtitlesPage } from "@/features/subtitles/subtitles-page";
 import { TelegramApiPage } from "@/features/telegram-api/telegram-api-page";
 import { UploadPacePage } from "@/features/upload-pace/upload-pace-page";
+import { UsersPage } from "@/features/users/users-page";
 import { messageOf } from "@/hooks/use-action";
 import { hasChosenLanguage, isUiLanguage, setUiLanguage, t, useUiLanguage } from "@/lib/i18n";
 import { ServiceOfflineError } from "@/lib/service";
@@ -71,6 +73,7 @@ export const Panel = ({ serviceVersion }: { serviceVersion: string }) => {
             <Route path="shared-library" element={<SharedLibraryPage />} />
             <Route path="home-videos" element={<HomeVideosPage />} />
             <Route path="subtitles" element={<SubtitlesPage />} />
+            <Route path="users" element={<UsersPage />} />
             <Route path="accounts" element={<AccountsPage />} />
             <Route path="bots" element={<BotsPage />} />
             <Route path="logs" element={<LogsPage />} />
@@ -86,6 +89,7 @@ export const Panel = ({ serviceVersion }: { serviceVersion: string }) => {
               <Route path="connection" element={<ConnectionPage />} />
               <Route path="addresses" element={<AwayPage />} />
               <Route path="telegram-api" element={<TelegramApiPage />} />
+              <Route path="backup" element={<BackupPage />} />
             </Route>
             <Route path="local-files" element={<LocalFilesPage />} />
             <Route path="upload-pace" element={<UploadPacePage />} />

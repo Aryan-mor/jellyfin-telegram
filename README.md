@@ -135,11 +135,14 @@ curl -fsSL https://github.com/Aryan-mor/kino/releases/latest/download/install.sh
 The installer also puts **Kino** in your Start menu or applications menu. Open it any time
 to change a setting. The service keeps running when the app is closed.
 
-When the setup finishes, Kino is at `http://127.0.0.1:8097`. Type the address of that computer into
+When the setup finishes, Kino is at `http://127.0.0.1:8099`. Type the address of that computer into
 your Jellyfin app. The user name and password are in the app under **Settings**, **Connection**.
 
-For posters, descriptions and episode names, put a free
-[TMDB key](https://www.themoviedb.org/settings/api) into `.env` as `TMDB_API_KEY` and restart.
+On a TV or phone, choose **Quick Connect** instead of typing the password, and enter the code it shows in the
+app under **Users**.
+
+Posters, descriptions and episode names come from TMDB with a key that is built in. To use your own, put a
+free [TMDB key](https://www.themoviedb.org/settings/api) into `.env` as `TMDB_API_KEY` and restart.
 
 **Updates.** A release is published when someone runs `pnpm release:stable` or
 `pnpm release:nightly`. Stable versions are `1.0.N`. Nightly versions are `1.0.(N+1)-nightly.K`
@@ -155,9 +158,14 @@ message and what to do. Everything else in this file is optional detail.
 - Built-in media server with the Jellyfin API: use the Jellyfin apps you know, with nothing else to install
 - Direct play only: files are sent as they are, never transcoded
 - Users, resume, next up, favourites and watched state, kept in one SQLite file
+- Quick Connect: sign a TV in with a six-digit code instead of a password
+- Apps on the home network find the server by themselves
+- Skip intro and credits, from the named chapters of MKV files
+- The next episode is read ahead before the present one ends
+- Encrypted daily backup of users and watched state to your own channel, with no key to write down
 - Parallel bot pool for fast reads, with HTTP range support and seeking
 - Zero-config setup in a desktop app
-- Everything on one port (8097): the media server, streams and the settings API of the app
+- Everything on one port (8099): the media server, streams and the settings API of the app
 - Automatic Movies/Shows naming with TMDB matching
 - Subtitle detection and online fetching
 - Send a video to one of your bots with its TMDB id, and it is added ahead of the queue
@@ -212,13 +220,13 @@ A new language is a new `<code>.json` file there. The app only offers `en`, `fa`
 **Core**
 
 - **A media server over Telegram.** Upload videos to a private channel and they appear in your app,
-  with seeking and, with a TMDB key, posters and metadata. Nothing is stored on your disk except a
+  with seeking, posters and metadata. Nothing is stored on your disk except a
   small block cache, pictures and subtitles.
 - **Bot pool for speed.** You give any number of bots, each an admin of the channel. Blocks are
   read from all bots in parallel, so more bots mean more throughput.
 - **Nothing else to run.** The Jellyfin API is part of the program. You can still point it at a
   Jellyfin you already run, or let it download and run a private one.
-- **One port.** The media server, the streams and the settings API of the app are all served on port 8097.
+- **One port.** The media server, the streams and the settings API of the app are all served on port 8099.
 - **Automatic naming.** File names and captions become `Movies/Name (Year)` and
   `Shows/Name/Season 01`, with TMDB matching. A TMDB id in the caption gives an exact match.
   Home videos with no match get a `movie.nfo` and the Telegram thumbnail as poster.
@@ -251,7 +259,7 @@ The list below is what Manual setup needs, and the app creates all of it for you
   of that channel, with permission to post (used for subtitle archives).
 - `api_id` and `api_hash` from [my.telegram.org](https://my.telegram.org) under *API development tools*
 - **Go 1.25.5 or newer**, only to build from source
-- Recommended: a free [TMDB key](https://www.themoviedb.org/settings/api) in `TMDB_API_KEY`, for posters,
+- Optional: your own free [TMDB key](https://www.themoviedb.org/settings/api) in `TMDB_API_KEY`, for posters,
   descriptions and episode names
 - Optional: `ffprobe`, to list every audio and subtitle track inside a video. The service looks in
   `PATH` and in the Jellyfin install folder. Without it, tracks are guessed from the file name.
@@ -291,9 +299,15 @@ already sets up start-at-login: a Task Scheduler task on Windows, a systemd user
 3. Windows may ask to allow the program through the firewall the first time another device
    connects. Allow it on private networks.
 
-To start it automatically at logon, create a Task Scheduler task that runs
-`kino.exe serve` with the project folder as the start directory. The service does
-not start by itself after a reboot.
+Once the setup is done, Kino makes a Task Scheduler task named `kino`, so it starts hidden each time you
+sign in to Windows. Set `KINO_AUTOSTART=false` in `.env` to leave that to yourself, then delete the task.
+
+To start it with the computer, also before anybody signs in, run this once in the folder of the program and
+choose **Yes** when Windows asks:
+
+```powershell
+.\kino.exe autostart
+```
 
 ### Linux
 
@@ -362,7 +376,7 @@ it from the same folder (or pass `-env /path/to/.env`).
    The app then checks every bot against the channel and writes `.env` for you.
 4. The first account is made: user `admin` with a random password, shown under **Settings**, **Connection** and
    saved in `DATA_DIR/kino-credentials.json`.
-5. Type `http://<address of this computer>:8097` into your Jellyfin app and sign in.
+5. Type `http://<address of this computer>:8099` into your Jellyfin app and sign in.
 
 Upload a video to the channel and within about a minute it is in your library.
 
@@ -408,12 +422,13 @@ service.
 | Page | Use it to |
 |---|---|
 | Overview | See the library, the bots, the requests and the cache, and connect a player |
-| Requests | Search for a film or series, request it, and follow the search. Needs `TMDB_API_KEY` |
+| Requests | Search for a film or series, request it, and follow the search |
 | Channel | Change the library channel |
 | Mirrors | Create a channel, or add one you already have, and choose what is copied there |
 | Shared library | Share the library with another group |
 | Home videos | Send videos from a folder on this computer |
 | Subtitles | Choose subtitle languages, in the order you want them |
+| Users | Sign in a TV or phone with its Quick Connect code, add people, change a password, delete a user |
 | Accounts | Sign in the Telegram user accounts used by Channels and Local files |
 | Bots | Create a bot here, or paste a token. A new bot connects on the next start. Choose who may send videos to the bots |
 | Logs | See what the service did, and what went wrong |
@@ -425,6 +440,7 @@ service.
 | Settings, Connection | Copy the user name and the password, or show the service on another computer |
 | Settings, Addresses | Copy the home and Tailscale addresses, and the code for this app on another computer |
 | Settings, Telegram API | Change `api_id` and `api_hash` |
+| Settings, Backup | Turn on the daily backup, make one now, or restore one |
 
 Local files stays hidden until that feature is on. Sources and Upload pace stay hidden
 until a Telegram account is signed in. Creating a mirror or a bot, and making a mirror public
@@ -463,16 +479,44 @@ a Jellyfin.
 - **Direct play.** The app gets the original file. If it cannot play a format, use an app with its own
   player, such as Infuse, or the VLC or mpv player inside Swiftfin and Findroid.
 - **Accounts.** The first start makes one administrator. Choose the login with `KINO_ADMIN_USER` and
-  `KINO_ADMIN_PASSWORD` before that. There is no page to add more people yet.
-- **Titles.** With `TMDB_API_KEY`, titles, posters and episodes come from TMDB. They are kept in `DATA_DIR`.
-  As with Jellyfin, a film without a year or id that TMDB does not know is left out of the library.
-  Without a key every film is kept, named after its file.
+  `KINO_ADMIN_PASSWORD` before that. Add more people in the app under **Users**. Everyone has their own
+  progress, favourites and watched marks. A new password signs out every device of that user.
+- **Quick Connect.** Choose it in the player, then type its six digits under **Users** in the app. The app shows
+  which device asks before you let it in. A code works once and for ten minutes.
+- **Finding the server.** Apps that search the home network find Kino through UDP port 7359. If the search
+  finds nothing, allow that port in the firewall, or type the address. Your own Jellyfin on the same computer
+  uses the same port, and then only one of the two answers.
+- **Skip intro.** Players that know media segments, such as recent Jellyfin apps, can offer to skip the
+  opening, the recap, the credits and the preview. Kino reads them from chapter names such as "Opening",
+  "Intro" or "End Credits". Only MKV files with named chapters have them.
+- **Next episode.** At 80% of an episode the start of the next one is read into the cache, so it starts at once.
+- **Titles.** Titles, posters and episodes come from TMDB. They are kept in `DATA_DIR`. As with Jellyfin, a
+  film without a year or id that TMDB does not know is left out of the library.
 - **Streams without a sign-in.** Pictures, streams and subtitles open without a token, because several
   apps send none there. Their addresses hold a random-looking id that only signed-in people ever see.
   Treat a copied stream address as a shared file.
 - **No web player.** A browser shows a short page with the address. Watching needs an app.
 
 After five wrong passwords, that name is locked for a minute.
+
+### Backup
+
+The videos are in Telegram, but the users, the watched marks and the requests are only in `DATA_DIR/kino.db`.
+Turn on **Settings**, **Backup** and an encrypted copy goes to your library channel once a day. The last three
+stay there. It is off until you turn it on, and it needs a signed-in Telegram account.
+
+There is no key to write down. Kino makes a random one and keeps it as a message in the **Saved Messages** of
+your Telegram account, where the other members of the channel and the bots cannot read it. If you delete that
+message while Kino still runs, the next backup writes it again. Whoever can open your Telegram account can
+also open the backups. The bot tokens, the Telegram sessions and `.env` are not in a backup.
+
+To restore, also on a new computer:
+
+1. Finish the setup with the same channel and sign in with the same Telegram account.
+2. Download the newest `.kinobak` file from the channel and choose it under **Settings**, **Backup**.
+3. Restart when the app asks for it.
+
+The database that was there before is kept as `kino.db.before-restore`.
 
 ## Using a Jellyfin instead
 
@@ -507,19 +551,19 @@ With your own Jellyfin, this service sets *Published Server URIs* to `all=` foll
 configure by hand, do the same in *Dashboard > Networking > Published Server URIs*:
 
 ```
-all=http://192.168.1.20:8097
+all=http://192.168.1.20:8099
 ```
 
 Then remove the server in the app and let it find the server again, because an app keeps the
-address it saved earlier. You can also type the address `http://192.168.1.20:8097` into the app.
+address it saved earlier. You can also type the address `http://192.168.1.20:8099` into the app.
 The managed Jellyfin answers no network searches, so it needs none of this.
 
 ## Opening it from another device
 
-- **Same network:** open the address printed at startup, for example `http://192.168.1.20:8097`.
+- **Same network:** open the address printed at startup, for example `http://192.168.1.20:8099`.
   A managed Jellyfin is only reached through this port.
 - **Away from home:** install [Tailscale](https://tailscale.com) on the server and on the phone or
-  laptop, then use the server's Tailscale address with port 8097. No extra setting is needed.
+  laptop, then use the server's Tailscale address with port 8099. No extra setting is needed.
 - **Public internet:** left off on purpose. Opening the port is your own decision.
 
 ## Settings reference
@@ -532,13 +576,14 @@ Every setting is explained inside [.env.example](.env.example). The ones you wil
 | `TELEGRAM_CHANNEL_ID` | Channel link or id |
 | `TELEGRAM_BOT_TOKENS` | Comma-separated bot tokens, all channel admins |
 | `TELEGRAM_BOT_CONCURRENCY` | Parallel downloads per bot (default 4) |
-| `GATEWAY_LISTEN` | The one port served (default `0.0.0.0:8097`) |
+| `GATEWAY_LISTEN` | The one port served (default `0.0.0.0:8099`) |
 | `GATEWAY_PUBLIC_URL` | Needed only with your own Jellyfin |
 | `KINO_ADMIN_USER`, `KINO_ADMIN_PASSWORD` | The first account (default `admin` with a random password) |
-| `TMDB_API_KEY` | TMDB v3 key or v4 read token, for posters, descriptions and trending |
+| `TMDB_API_KEY` | Your own TMDB v3 key or v4 read token, for posters, descriptions and trending. Empty uses the built-in key |
 | `JELLYFIN_MANAGED` | `true` runs a private Jellyfin instead of the built-in media server |
 | `JELLYFIN_URL`, `JELLYFIN_API_KEY` | Use a Jellyfin you already run |
 | `LIBRARY_DIR`, `DATA_DIR` | Where `.strm` files and the database, sessions, cache, Jellyfin and Seerr live. The setup sets both from the one folder you pick. Changing them later does not move existing files |
+| `KINO_AUTOSTART` | `false` stops Kino from adding itself to the Windows start (default `true`) |
 | `BOT_ALLOW` | Usernames or user ids that may send videos to the bots, besides the signed-in accounts |
 | `CACHE_MAX_GB` | Block cache limit (default 4) |
 | `SYNC_INTERVAL_SECONDS` | How often to look for new channel messages (default 60) |
@@ -617,7 +662,7 @@ also deletes its archive. When Jellyfin runs in Docker or on another machine, se
 
 Kino has its own request queue, with nothing to install. In Fladder or Streamyfin, enter the address of
 Kino as the Seerr address too and sign in with your Kino user. Requests from there and from the app are
-searched on Telegram. It needs `TMDB_API_KEY`, and a signed-in Telegram account.
+searched on Telegram. It needs a signed-in Telegram account.
 
 ### Seerr
 
@@ -702,7 +747,7 @@ A mirror channel that Telegram bans is replaced: a new channel is created with t
 the same parts, and the library is copied there. A public mirror gets a new public name. Another
 ban within six hours is recorded and does not create a further channel.
 
-**Trending (off by default).** With `TRENDING_SEARCH=true` and a `TMDB_API_KEY`, the top of TMDB's
+**Trending (off by default).** With `TRENDING_SEARCH=true`, the top of TMDB's
 daily trending list is searched once a day. Titles not released yet are skipped and looked at again
 on a later day. The content filter applies to trending only, never to Seerr requests: adult-flagged
 and erotic titles are dropped unless `TRENDING_ALLOW_ADULT=true`, and only titles with a genre in
@@ -720,7 +765,7 @@ and erotic titles are dropped unless `TRENDING_ALLOW_ADULT=true`, and only title
 | `HASHTAG_INDEX_BOT` | `tgHashtagIndexBot` | Hashtag index bot. A library bot talks to it. `off` disables it |
 | `CHANNEL_INDEX_BOT` | `tgChannelIndexBot` | Channel index bot. Same switch. Direct and News can auto-add one page a day |
 | `TRENDING_SEARCH` | false | Search TMDB trending once a day |
-| `TMDB_API_KEY` | empty | TMDB v3 key or v4 read token |
+| `TMDB_API_KEY` | empty | Your own TMDB v3 key or v4 read token. Empty uses the built-in key |
 | `TRENDING_ALLOW_ADULT` | false | Let adult-flagged titles through |
 | `TRENDING_GENRES` / `TRENDING_EXCLUDE_GENRES` | popular genres / empty | Genre include and exclude lists |
 | `TRENDING_MAX_PER_DAY` | 10 | Most trending titles searched per day |
@@ -738,6 +783,7 @@ and it was read back from there. Reading it back needs `ffprobe` or an external 
 | `kino` or `kino serve` | Index the channel and serve everything |
 | `kino check` | Verify bots, channel, gateway and media server. Changes nothing |
 | `kino bench [-bots N]` | Measure download speed |
+| `kino autostart` | Windows: start Kino with the computer, before anybody signs in. Asks for administrator rights once |
 
 Global flags: `-env <path>` for the settings file, `-v` for debug logs.
 
@@ -751,13 +797,14 @@ Global flags: `-env <path>` for the settings file, `-v` for debug logs.
 - `PlaybackInfo` exposes the stream URL, including its token, to Jellyfin users and clients, and
   Jellyfin writes it to its logs. Treat that token as shared with everyone who can use your server.
   To change it, delete `DATA_DIR/gateway.token` and restart the service.
+- Skip intro does not work for MP4 files, or for MKV files whose chapters only have numbers.
 - There is no transcoding. The app has to be able to play the file.
 - One subtitle language at a time.
 - A subtitle added to an item Jellyfin has already probed appears only after Jellyfin restarts.
 - **Do not edit or touch `.strm` files.** A changed modification time makes Jellyfin delete the
   extracted subtitles of that item until it restarts.
 - Image subtitles such as PGS are extracted the same way, but this has not been tested.
-- The service does not start by itself after a reboot (see the install section for how).
+- On Windows the service waits for a sign-in after a reboot, unless you ran `kino autostart` once.
 - Jellyfin reports the size of the `.strm` file, not the video, as the media source size.
 - Bots cannot read channel history, so ids are walked in order. A run of more than 2000 deleted
   messages at the end of the channel hides whatever follows it until a newer message appears
@@ -784,7 +831,7 @@ From the project folder:
 | `pnpm desktop:mock` | Opens the app against made-up data. No service or Telegram account is touched |
 | `pnpm desktop:dev` | Opens the app against the service on this computer |
 | `pnpm desktop:package` | Builds the installer for this system into `desktop/dist` |
-| `pnpm run restart` | Builds the service, stops the running one and starts the new one |
+| `pnpm run restart` | Builds the service, stops the running one and starts the new one hidden. Its log is `data/kino.log` |
 | `pnpm run check` | Checks and tests the app, then runs `go vet` and `go test` |
 
 See [docs/architecture.md](docs/architecture.md) for the design and the measured Jellyfin

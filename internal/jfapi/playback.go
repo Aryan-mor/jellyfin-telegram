@@ -139,6 +139,7 @@ func (s *Server) writeSubtitle(w http.ResponseWriter, r *http.Request, track ext
 // playReport is what a player says about its progress. Position is nil when it did not say.
 type playReport struct {
 	ItemID   string `json:"ItemId"`
+	SourceID string `json:"MediaSourceId"`
 	Position *int64 `json:"PositionTicks"`
 	Failed   bool   `json:"Failed"`
 }
@@ -174,6 +175,9 @@ func (s *Server) handleReport(started bool) http.HandlerFunc {
 			if err != nil {
 				s.fail(w, err)
 				return
+			}
+			if report.Position != nil {
+				s.warmNext(r.Context(), sessionOf(r).User.ID, n, normalID(report.SourceID), *report.Position, total)
 			}
 		}
 		w.WriteHeader(http.StatusNoContent)

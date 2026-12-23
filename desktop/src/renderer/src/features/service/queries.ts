@@ -3,7 +3,7 @@ import { useCallback } from "react";
 import { read, ServiceOfflineError } from "@/lib/service";
 import { jobSchema, serviceStateSchema, updateSchema } from "./schema";
 
-const STATE_KEY = ["service", "state"];
+export const STATE_KEY = ["service", "state"];
 const HALF_HOUR_MS = 30 * 60 * 1000;
 
 const readState = () => read("/panel/state", serviceStateSchema);

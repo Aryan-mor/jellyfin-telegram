@@ -4,12 +4,16 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"os"
 	"path/filepath"
 	"time"
 
+	"github.com/Aryan-mor/kino/internal/backup"
 	"github.com/Aryan-mor/kino/internal/blockstore"
 	"github.com/Aryan-mor/kino/internal/catalog"
 	"github.com/Aryan-mor/kino/internal/config"
+	"github.com/Aryan-mor/kino/internal/discovery"
 	"github.com/Aryan-mor/kino/internal/extsubs"
 	"github.com/Aryan-mor/kino/internal/gateway"
 	"github.com/Aryan-mor/kino/internal/jfapi"
@@ -18,6 +22,7 @@ import (
 	"github.com/Aryan-mor/kino/internal/media"
 	"github.com/Aryan-mor/kino/internal/prepare"
 	"github.com/Aryan-mor/kino/internal/seerrapi"
+	"github.com/Aryan-mor/kino/internal/setup"
 	"github.com/Aryan-mor/kino/internal/subtitles"
 	"github.com/Aryan-mor/kino/internal/tgpool"
 	"github.com/Aryan-mor/kino/internal/tguser"
@@ -51,20 +56,45 @@ type builtin struct {
 	api   *jfapi.Server
 	store *jfapi.Store
 	subs  *extsubs.Store
-	login managed.Credentials
+	login *jfapi.FirstLogin
 	// queue holds what people ask for, and asked hands it to the Telegram search.
 	queue *seerrapi.Service
 	asked *requestQueue
+	// backup copies the database of the store to the channel.
+	backup *backup.Service
 }
 
 func builtinCredentialsFile(cfg config.Config) string {
 	return filepath.Join(cfg.DataDir, "kino-credentials.json")
 }
 
+func databaseFile(cfg config.Config) string { return filepath.Join(cfg.DataDir, "kino.db") }
+
+// applyRestore puts a waiting backup in place. A failed one does not stop the server while the
+// present database is still there.
+func applyRestore(cfg config.Config, log *slog.Logger) error {
+	file := databaseFile(cfg)
+	restored, err := backup.Apply(file, builtinCredentialsFile(cfg))
+	if err != nil {
+		if _, gone := os.Stat(file); gone != nil {
+			return fmt.Errorf("restore the backup: %w", err)
+		}
+		log.Error("the backup is not restored, the next start tries again", "err", err)
+		return nil
+	}
+	if restored {
+		log.Info("a backup was restored", "earlier database", file+backup.ReplacedSuffix)
+	}
+	return nil
+}
+
 // openBuiltin starts the built-in media server over the main catalog and, when there is one, the
 // personal one. The caller closes its store.
 func openBuiltin(ctx context.Context, cfg config.Config, cat, homeCat *catalog.Catalog, pool *tgpool.Pool, streams *gateway.FileServer, log *slog.Logger) (*builtin, error) {
-	store, err := jfapi.OpenStore(filepath.Join(cfg.DataDir, "kino.db"))
+	if err := applyRestore(cfg, log); err != nil {
+		return nil, err
+	}
+	store, err := jfapi.OpenStore(databaseFile(cfg))
 	if err != nil {
 		return nil, fmt.Errorf("open the user database: %w", err)
 	}
@@ -81,7 +111,7 @@ func (b *builtin) start(ctx context.Context, cfg config.Config, cat, homeCat *ca
 	if err != nil {
 		return err
 	}
-	b.login = managed.Credentials{User: login.User, Password: login.Password}
+	b.login = jfapi.NewFirstLogin(builtinCredentialsFile(cfg), login)
 	b.subs = &extsubs.Store{
 		Dir: filepath.Join(cfg.DataDir, "subtitles"), Catalog: cat, Channel: pool, ChannelID: cfg.ChannelID,
 		Language: cfg.SubtitleLanguage, Log: log,
@@ -113,16 +143,35 @@ func (b *builtin) start(ctx context.Context, cfg config.Config, cat, homeCat *ca
 	return nil
 }
 
-// panel serves the request queue and the connection details to the desktop app.
-func (b *builtin) panel(cfg config.Config, cache *blockstore.Store) *seerrapi.Panel {
+// credentials is the first login while its password still works.
+func (b *builtin) credentials() managed.Credentials {
+	login := b.login.Get()
+	return managed.Credentials{User: login.User, Password: login.Password}
+}
+
+// mounters adds the endpoints of several parts to one page.
+type mounters []setup.Mounter
+
+func (m mounters) Mount(mux *http.ServeMux, prefix string, guard func(http.HandlerFunc) http.HandlerFunc) {
+	for _, one := range m {
+		one.Mount(mux, prefix, guard)
+	}
+}
+
+// panel serves the request queue, the accounts and the connection details to the desktop app.
+func (b *builtin) panel(cfg config.Config, cache *blockstore.Store) setup.Mounter {
 	file := builtinCredentialsFile(cfg)
 	if abs, err := filepath.Abs(file); err == nil {
 		file = abs
 	}
-	return &seerrapi.Panel{
-		Service: b.queue, URLs: func() []string { return reachableAddresses(cfg.GatewayListen) },
-		CredentialsFile: file, AdminUsername: b.login.User, AdminPassword: b.login.Password,
-		Cache: func() (int64, int64) { return cache.Used(), cfg.CacheBytes },
+	return mounters{
+		&seerrapi.Panel{
+			Service: b.queue, URLs: func() []string { return reachableAddresses(cfg.GatewayListen) },
+			CredentialsFile: file, Login: b.login.Get,
+			Cache: func() (int64, int64) { return cache.Used(), cfg.CacheBytes },
+		},
+		&jfapi.Panel{Server: b.api, Login: b.login},
+		b.backup,
 	}
 }
 
@@ -137,6 +186,30 @@ func titleLookup(cfg config.Config) *tmdb.Client {
 		return nil
 	}
 	return tmdb.New(key)
+}
+
+// openBackup makes the backups ready. Their key is kept by the signed-in accounts, so it comes after those.
+func (b *builtin) openBackup(cfg config.Config, pool *tgpool.Pool, users *tguser.Manager, log *slog.Logger) (err error) {
+	keys := &backupKeys{}
+	if users != nil {
+		keys.accounts = users
+	}
+	b.backup, err = backup.New(backup.Options{
+		Database: databaseFile(cfg), Snapshot: b.store.Snapshot, Check: jfapi.CheckSnapshot, Channel: pool, Vault: keys,
+		ChannelID: cfg.ChannelID, StateFile: filepath.Join(cfg.DataDir, "backup.json"), Log: log,
+	})
+	return err
+}
+
+// answerSearches lets apps on the home network find this server by themselves.
+func (b *builtin) answerSearches(ctx context.Context, listen string, log *slog.Logger) {
+	server := &discovery.Server{ID: b.api.ID(), Name: jfapi.ProductName, Listen: listen, Log: log}
+	if !server.Reachable() {
+		return
+	}
+	if err := server.Run(ctx); err != nil {
+		log.Warn("apps cannot find this server by themselves, type its address instead", "port", discovery.Port, "err", err)
+	}
 }
 
 // refreshMetadata keeps the title details of new files coming until ctx ends.

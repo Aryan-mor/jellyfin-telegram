@@ -19,6 +19,7 @@ import (
 
 	"github.com/Aryan-mor/kino/internal/actlog"
 	"github.com/Aryan-mor/kino/internal/autoupload"
+	"github.com/Aryan-mor/kino/internal/backup"
 	"github.com/Aryan-mor/kino/internal/blockstore"
 	"github.com/Aryan-mor/kino/internal/catalog"
 	"github.com/Aryan-mor/kino/internal/chanindex"
@@ -316,11 +317,16 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 			return err
 		}
 		defer own.store.Close()
-		creds = own.login
+		creds = own.credentials()
 	}
 	users := startUsers(ctx, cfg, log)
 	if journal != nil && users != nil {
 		users.SetJournal(journal)
+	}
+	if own != nil {
+		if err := own.openBackup(cfg, pool, users, log); err != nil {
+			return err
+		}
 	}
 	personal := startHome(cfg, envPath, cat, users, log)
 	accounts := newAccountControl(cfg, envPath, users)
@@ -355,7 +361,12 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 		Gateway: gw,
 		Setup:   wizard.Handler(),
 		Panel: settingsPanel(envPath, cfg.DataDir, wizard, pool, cat, cfg.ChannelID, cfg.GatewayListen, log, seerrTarget != nil, accounts, users, local, personal, sources, news, hub, journal, channelIndex, requests,
-			func() []panel.Account { return signInDetails(cfg, creds, seerrTarget != nil) }),
+			func() []panel.Account {
+				if own != nil {
+					return signInDetails(cfg, own.credentials(), false)
+				}
+				return signInDetails(cfg, creds, seerrTarget != nil)
+			}),
 		StreamBase: streamBase,
 		Seerr:      seerrTarget,
 		SeerrState: seerrState,
@@ -428,6 +439,8 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 			return err
 		}
 		go own.refreshMetadata(ctx, log)
+		go repeatWork(ctx, backup.CheckEvery, own.backup.RunDue)
+		go own.answerSearches(ctx, cfg.GatewayListen, log)
 	}
 	if cfg.JellyfinEnabled() {
 		if !cfg.JellyfinManaged {
@@ -475,6 +488,9 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 		fmt.Printf("Sign in there with the same Jellyfin user.\n")
 	}
 	fmt.Printf("\nTo change settings, open the Kino app.\n\n")
+	if cfg.Autostart {
+		go ensureAutostart(ctx, envPath, log)
+	}
 	if setupConsole {
 		fmt.Fprintf(os.Stderr, "\nSetup finished. This window can be closed.\nThe server keeps running, and it starts again when you sign in.\n")
 		releaseConsole()

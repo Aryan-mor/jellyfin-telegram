@@ -18,10 +18,9 @@ type Panel struct {
 	URLs func() []string
 	// CredentialsFile holds the first login. The app shows where it is.
 	CredentialsFile string
-	// AdminUsername is the first account. Empty takes the oldest administrator.
-	AdminUsername string
-	// AdminPassword is the first account's password. Only the paired desktop app sees it, behind the panel code.
-	AdminPassword string
+	// Login gives the first account, empty once its password has changed. Requests then belong to the
+	// oldest administrator. Only the paired desktop app sees the password, behind the panel code.
+	Login func() jfapi.Login
 	// Cache tells how many bytes of video are kept on disk, and how many may be.
 	Cache func() (used, limit int64)
 }
@@ -93,8 +92,8 @@ func (p *Panel) info(ctx context.Context) (infoView, error) {
 		return infoView{}, err
 	}
 	view.AdminUsername = admin.Name
-	if p.AdminPassword != "" && (p.AdminUsername == "" || p.AdminUsername == admin.Name) {
-		view.AdminPassword = p.AdminPassword
+	if login := p.Login(); login.User == admin.Name {
+		view.AdminPassword = login.Password
 	}
 	titles, err := p.Service.o.Library.Titles(ctx)
 	if err != nil {
@@ -139,8 +138,9 @@ func (p *Panel) admin(ctx context.Context) (jfapi.User, error) {
 		return jfapi.User{}, err
 	}
 	var first jfapi.User
+	name := p.Login().User
 	for _, u := range users {
-		if u.Name == p.AdminUsername {
+		if u.Name == name {
 			return u, nil
 		}
 		if u.Admin && first.ID == "" {

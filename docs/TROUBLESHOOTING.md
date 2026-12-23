@@ -104,14 +104,22 @@ Make one of your public channels private, or keep the new channel private.
 
 **I do not know the user name or password.**
 Open **Sign in details** in the app, or read `kino-credentials.json` in the `data` folder. If that file is
-gone and nobody knows the password, stop the program, delete `kino.db` in the same folder and start again.
-That makes a new account and forgets what was watched.
+gone, open **Users** in the app and set a new password.
+
+**The app on my TV does not find the server.**
+Allow UDP port 7359 in the firewall of the computer that runs Kino, or type the address. A guest network often
+keeps devices apart.
+
+**"no key fits this file" when I restore a backup.**
+Sign in under **Accounts** with the Telegram account that made the backup. Its key is a message with
+`#kinobackupkey` in the Saved Messages of that account.
 
 **"too many wrong passwords, wait a minute".**
 Five wrong passwords lock the name for a minute. Wait, then try once more.
 
 **There are no posters or descriptions.**
-Set `TMDB_API_KEY` in `.env` and restart. Titles are looked up in the first minutes after that.
+Titles are looked up in the first minutes after the start. If none come, TMDB may be blocked or the built-in key
+may be over its limit. Put your own free key in `.env` as `TMDB_API_KEY` and restart.
 
 **A film does not play, but others do.**
 Kino sends the original file and never converts it. Try another player in the app, or another app.
