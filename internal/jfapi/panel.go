@@ -3,6 +3,7 @@ package jfapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -12,6 +13,8 @@ const (
 	maxUserName = 64
 	minPassword = 4
 )
+
+var errShortPassword = fmt.Errorf("the password needs at least %d characters", minPassword)
 
 // Panel lets the desktop app manage the accounts and approve Quick Connect codes.
 type Panel struct {
@@ -114,7 +117,7 @@ func (p *Panel) handleChange(w http.ResponseWriter, r *http.Request) {
 			p.fail(w, err)
 			return
 		}
-		p.forgetLogin(user.Name)
+		p.logFile(p.Login.replace(user.Name, *body.Password))
 	}
 	writeJSON(w, map[string]bool{"ok": true})
 }
@@ -128,14 +131,14 @@ func (p *Panel) handleDelete(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, err)
 		return
 	}
-	p.forgetLogin(user.Name)
+	p.logFile(p.Login.forget(user.Name))
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
-// forgetLogin does not fail the request, because the account itself has changed already.
-func (p *Panel) forgetLogin(name string) {
-	if err := p.Login.forget(name); err != nil {
-		p.Server.log.Warn("cannot remove the file with the first password", "err", err)
+// logFile does not fail the request, because the account itself has changed already.
+func (p *Panel) logFile(err error) {
+	if err != nil {
+		p.Server.log.Warn("cannot update the file with the first password", "err", err)
 	}
 }
 
@@ -170,9 +173,16 @@ func (p *Panel) handleApprove(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, deviceView{Name: device.Name, App: device.Client})
 }
 
-func goodPassword(w http.ResponseWriter, password string) bool {
+func checkLength(password string) error {
 	if len([]rune(password)) < minPassword {
-		refusePanel(w, http.StatusBadRequest, "the password needs at least 4 characters")
+		return errShortPassword
+	}
+	return nil
+}
+
+func goodPassword(w http.ResponseWriter, password string) bool {
+	if err := checkLength(password); err != nil {
+		refusePanel(w, http.StatusBadRequest, err.Error())
 		return false
 	}
 	return true

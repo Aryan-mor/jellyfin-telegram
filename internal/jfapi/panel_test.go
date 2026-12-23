@@ -90,18 +90,55 @@ func TestTheLastAdministratorStays(t *testing.T) {
 	p.ask(http.StatusOK, http.MethodPost, "/panel/users/"+p.user.ID, `{"admin":false}`, nil)
 }
 
-func TestANewPasswordHidesTheFirstOne(t *testing.T) {
+func writeLogin(t *testing.T, file, text string) {
+	t.Helper()
+	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestANewPasswordReplacesTheFirstOne(t *testing.T) {
 	p := newPanelRig(t)
 	p.ask(http.StatusBadRequest, http.MethodPost, "/panel/users/"+p.user.ID, `{"password":"x"}`, nil)
 	if p.login.Get().Password != testPassword {
-		t.Fatal("a refused change removed the first login")
+		t.Fatal("a refused change replaced the first login")
+	}
+	p.ask(http.StatusOK, http.MethodPost, "/panel/users/"+p.user.ID, `{"password":"another one"}`, nil)
+	want := Login{User: testUser, Password: "another one"}
+	if got := p.login.Get(); got != want {
+		t.Errorf("the app shows %+v", got)
+	}
+	if again, err := EnsureAdmin(t.Context(), p.store, p.file, "admin", ""); err != nil || again != want {
+		t.Errorf("the next start gave %+v, %v", again, err)
+	}
+	if _, err := p.store.CheckPassword(t.Context(), testUser, "another one"); err != nil {
+		t.Errorf("the new password does not work: %v", err)
+	}
+}
+
+func TestANewPasswordDoesNotBringTheFileBack(t *testing.T) {
+	p := newPanelRig(t)
+	if err := os.Remove(p.file); err != nil {
+		t.Fatal(err)
 	}
 	p.ask(http.StatusOK, http.MethodPost, "/panel/users/"+p.user.ID, `{"password":"another one"}`, nil)
 	if got := p.login.Get(); got != (Login{}) {
 		t.Errorf("the app still shows %+v", got)
 	}
 	if _, err := os.Stat(p.file); !os.IsNotExist(err) {
-		t.Errorf("the file with the old password is still there: %v", err)
+		t.Errorf("the removed file is back: %v", err)
+	}
+}
+
+func TestDeletingTheFirstUserRemovesTheFile(t *testing.T) {
+	p := newPanelRig(t)
+	p.ask(http.StatusOK, http.MethodPost, "/panel/users", `{"name":"Sara","password":"long enough","admin":true}`, nil)
+	p.ask(http.StatusOK, http.MethodDelete, "/panel/users/"+p.user.ID, "", nil)
+	if got := p.login.Get(); got != (Login{}) {
+		t.Errorf("the app still shows %+v", got)
+	}
+	if _, err := os.Stat(p.file); !os.IsNotExist(err) {
+		t.Errorf("the file with the password is still there: %v", err)
 	}
 }
 

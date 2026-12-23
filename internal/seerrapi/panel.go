@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
-	"os"
 
 	"github.com/Aryan-mor/kino/internal/jfapi"
 	"github.com/Aryan-mor/kino/internal/tmdb"
@@ -16,9 +15,7 @@ type Panel struct {
 	Service *Service
 	// URLs are the addresses this service answers on.
 	URLs func() []string
-	// CredentialsFile holds the first login. The app shows where it is.
-	CredentialsFile string
-	// Login gives the first account, empty once its password has changed. Requests then belong to the
+	// Login gives the first account, empty once its file is gone. Requests then belong to the
 	// oldest administrator. Only the paired desktop app sees the password, behind the panel code.
 	Login func() jfapi.Login
 	// Cache tells how many bytes of video are kept on disk, and how many may be.
@@ -44,16 +41,16 @@ func (p *Panel) fail(w http.ResponseWriter, err error) {
 }
 
 type infoView struct {
-	Standalone      bool        `json:"standalone"`
-	LocalURL        string      `json:"localUrl"`
-	LANURLs         []string    `json:"lanUrls"`
-	AdminUsername   string      `json:"adminUsername"`
-	AdminPassword   string      `json:"adminPassword"`
-	CredentialsFile string      `json:"credentialsFile"`
-	TMDBConfigured  bool        `json:"tmdbConfigured"`
-	Library         libraryView `json:"library"`
-	Requests        Counts      `json:"requests"`
-	Cache           cacheView   `json:"cache"`
+	Standalone     bool        `json:"standalone"`
+	LocalURL       string      `json:"localUrl"`
+	LANURLs        []string    `json:"lanUrls"`
+	AdminID        string      `json:"adminId"`
+	AdminUsername  string      `json:"adminUsername"`
+	AdminPassword  string      `json:"adminPassword"`
+	TMDBConfigured bool        `json:"tmdbConfigured"`
+	Library        libraryView `json:"library"`
+	Requests       Counts      `json:"requests"`
+	Cache          cacheView   `json:"cache"`
 }
 
 type cacheView struct {
@@ -81,9 +78,6 @@ func (p *Panel) info(ctx context.Context) (infoView, error) {
 	if p.URLs != nil {
 		view.LocalURL, view.LANURLs = splitURLs(p.URLs())
 	}
-	if _, err := os.Stat(p.CredentialsFile); err == nil {
-		view.CredentialsFile = p.CredentialsFile
-	}
 	if p.Cache != nil {
 		view.Cache.UsedBytes, view.Cache.LimitBytes = p.Cache()
 	}
@@ -91,7 +85,7 @@ func (p *Panel) info(ctx context.Context) (infoView, error) {
 	if err != nil {
 		return infoView{}, err
 	}
-	view.AdminUsername = admin.Name
+	view.AdminID, view.AdminUsername = admin.ID, admin.Name
 	if login := p.Login(); login.User == admin.Name {
 		view.AdminPassword = login.Password
 	}

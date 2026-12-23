@@ -1,5 +1,5 @@
 import { KeyRound } from "lucide-react";
-import { useState, type SyntheticEvent } from "react";
+import { useState, type ReactElement, type SyntheticEvent } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,8 +18,13 @@ import { MIN_PASSWORD, NewPassword } from "./new-password";
 import { useRefreshUsers } from "./queries";
 import type { User } from "./schema";
 
+interface ChangePasswordProps extends Pick<User, "id" | "name"> {
+  /** The button that opens the dialog, a small key when left out. */
+  trigger?: ReactElement;
+}
+
 /** Sets a new password for one user. */
-export const ChangePassword = ({ id, name }: Pick<User, "id" | "name">) => {
+export const ChangePassword = ({ id, name, trigger }: ChangePasswordProps) => {
   const refresh = useRefreshUsers();
   const { busy, start } = useAction<"save">();
   const [open, setOpen] = useState(false);
@@ -42,9 +47,11 @@ export const ChangePassword = ({ id, name }: Pick<User, "id" | "name">) => {
   return (
     <Dialog open={open} onOpenChange={show}>
       <DialogTrigger asChild>
-        <Button size="icon" variant="ghost" aria-label={title} title={title}>
-          <KeyRound />
-        </Button>
+        {trigger ?? (
+          <Button size="icon" variant="ghost" aria-label={title} title={title}>
+            <KeyRound />
+          </Button>
+        )}
       </DialogTrigger>
       <DialogContent>
         <form className="space-y-4" onSubmit={submit}>

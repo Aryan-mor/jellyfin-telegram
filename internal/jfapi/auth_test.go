@@ -212,6 +212,27 @@ func TestFirstStartMakesAnAdministrator(t *testing.T) {
 	}
 }
 
+func TestAStartTakesOverAnEditedPassword(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	store, file := openTestStore(t, dir), filepath.Join(dir, "login.json")
+	if _, err := EnsureAdmin(ctx, store, file, "admin", "first one"); err != nil {
+		t.Fatal(err)
+	}
+	writeLogin(t, file, "\xef\xbb\xbf"+`{"user":"ADMIN","password":"second one"}`)
+	if login, err := EnsureAdmin(ctx, store, file, "admin", ""); err != nil || login != (Login{User: "admin", Password: "second one"}) {
+		t.Fatalf("login = %+v, %v", login, err)
+	}
+	for _, text := range []string{`{"user":`, `{"user":"admin","password":"x"}`, `{"user":"nobody","password":"third one"}`} {
+		writeLogin(t, file, text)
+		if login, err := EnsureAdmin(ctx, store, file, "admin", ""); !errors.Is(err, ErrLoginFile) || login != (Login{}) {
+			t.Errorf("%s gave %+v, %v", text, login, err)
+		}
+	}
+	if _, err := store.CheckPassword(ctx, "admin", "second one"); err != nil {
+		t.Errorf("the edited password does not work: %v", err)
+	}
+}
+
 func TestFirstLoginCanBeChosen(t *testing.T) {
 	dir := t.TempDir()
 	store := openTestStore(t, dir)

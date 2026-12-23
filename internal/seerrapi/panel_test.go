@@ -14,7 +14,7 @@ func TestPanelInfo(t *testing.T) {
 	app.do(http.StatusCreated, http.MethodPost, "/panel/requests", `{"mediaType":"movie","tmdbId":27205}`, nil)
 	var info infoView
 	app.get("/panel/kino-info", &info)
-	if !info.Standalone || !info.TMDBConfigured || info.AdminUsername != adminName || info.CredentialsFile == "" {
+	if !info.Standalone || !info.TMDBConfigured || info.AdminUsername != adminName || info.AdminID == "" {
 		t.Errorf("info = %+v", info)
 	}
 	if info.LocalURL != "http://localhost:8099" || !slices.Equal(info.LANURLs, []string{"http://192.168.1.4:8099"}) {

@@ -1,4 +1,4 @@
-import { Copy } from "lucide-react";
+import { Copy, KeyRound } from "lucide-react";
 import { Link } from "react-router";
 import { toast } from "sonner";
 import { CopyField } from "@/components/copy-field";
@@ -7,6 +7,7 @@ import { EmptyNote, Section } from "@/components/page";
 import { PasswordField } from "@/components/password-field";
 import { Button } from "@/components/ui/button";
 import type { BuiltInInfo } from "@/features/service/kino-info";
+import { ChangePassword } from "@/features/users/change-password";
 import { messageOf } from "@/hooks/use-action";
 import { t } from "@/lib/i18n";
 import { AddressBadge } from "./address-badge";
@@ -94,36 +95,39 @@ const Addresses = ({ localUrl, lanUrls }: Pick<BuiltInInfo, "localUrl" | "lanUrl
 };
 
 const Login = ({
+  adminId,
   adminUsername,
   adminPassword,
-  credentialsFile,
-}: Pick<BuiltInInfo, "adminUsername" | "adminPassword" | "credentialsFile">) => (
+}: Pick<BuiltInInfo, "adminId" | "adminUsername" | "adminPassword">) => (
   <div className="space-y-2">
     <div className={ROW}>
       <div className="min-w-0 flex-1">
         <CopyField label={t("Admin user")} value={adminUsername} />
       </div>
     </div>
-    {adminPassword !== "" && (
-      <div className={ROW}>
-        <div className="min-w-0 flex-1">
+    <div className={ROW}>
+      <div className="min-w-0 flex-1 space-y-2">
+        {adminPassword === "" ? (
+          <p className="text-sm text-muted-foreground">
+            {t("The file with the first password was removed. Use the password you noted.")}
+          </p>
+        ) : (
           <PasswordField label={t("Password")} value={adminPassword} />
-        </div>
+        )}
+        {adminId !== "" && (
+          <ChangePassword
+            id={adminId}
+            name={adminUsername}
+            trigger={
+              <Button size="sm" variant="outline">
+                <KeyRound />
+                {t("Change password")}
+              </Button>
+            }
+          />
+        )}
       </div>
-    )}
-    {credentialsFile === "" ? (
-      adminPassword === "" && (
-        <p className="text-sm text-muted-foreground">
-          {t("The file with the first password was removed. Use the password you noted.")}
-        </p>
-      )
-    ) : (
-      <div className={ROW}>
-        <div className="min-w-0 flex-1">
-          <CopyField label={t("File with the first password")} value={credentialsFile} />
-        </div>
-      </div>
-    )}
+    </div>
   </div>
 );
 

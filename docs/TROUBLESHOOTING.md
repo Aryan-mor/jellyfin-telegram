@@ -104,7 +104,7 @@ Make one of your public channels private, or keep the new channel private.
 
 **I do not know the user name or password.**
 Open **Sign in details** in the app, or read `kino-credentials.json` in the `data` folder. If that file is
-gone, open **Users** in the app and set a new password.
+gone, press **Change password** on the **Overview** page of the app.
 
 **The app on my TV does not find the server.**
 Allow UDP port 7359 in the firewall of the computer that runs Kino, or type the address. A guest network often

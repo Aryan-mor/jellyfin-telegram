@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -108,7 +109,10 @@ func openBuiltin(ctx context.Context, cfg config.Config, cat, homeCat *catalog.C
 
 func (b *builtin) start(ctx context.Context, cfg config.Config, cat, homeCat *catalog.Catalog, pool *tgpool.Pool, streams *gateway.FileServer, log *slog.Logger) error {
 	login, err := jfapi.EnsureAdmin(ctx, b.store, builtinCredentialsFile(cfg), cfg.AdminUser, cfg.AdminPassword)
-	if err != nil {
+	if errors.Is(err, jfapi.ErrLoginFile) {
+		// A slip while editing the file must not keep the server from starting.
+		log.Warn("the first login is not shown", "err", err)
+	} else if err != nil {
 		return err
 	}
 	b.login = jfapi.NewFirstLogin(builtinCredentialsFile(cfg), login)
@@ -160,14 +164,10 @@ func (m mounters) Mount(mux *http.ServeMux, prefix string, guard func(http.Handl
 
 // panel serves the request queue, the accounts and the connection details to the desktop app.
 func (b *builtin) panel(cfg config.Config, cache *blockstore.Store) setup.Mounter {
-	file := builtinCredentialsFile(cfg)
-	if abs, err := filepath.Abs(file); err == nil {
-		file = abs
-	}
 	return mounters{
 		&seerrapi.Panel{
 			Service: b.queue, URLs: func() []string { return reachableAddresses(cfg.GatewayListen) },
-			CredentialsFile: file, Login: b.login.Get,
+			Login: b.login.Get,
 			Cache: func() (int64, int64) { return cache.Used(), cfg.CacheBytes },
 		},
 		&jfapi.Panel{Server: b.api, Login: b.login},
