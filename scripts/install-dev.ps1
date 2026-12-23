@@ -36,6 +36,12 @@ if ($ldflags) {
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "stopping the installed copy"
+# After "kino autostart" Windows runs kino outside this session, and only its task can stop it.
+$running = Get-ScheduledTask -TaskName 'kino' -ErrorAction SilentlyContinue | Where-Object State -eq 'Running'
+if ($running) {
+    $running | Stop-ScheduledTask
+    for ($i = 0; $i -lt 40 -and (Get-Process -Name 'kino' -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
+}
 Get-Process -Name 'kino' -ErrorAction SilentlyContinue | Stop-Process -Force
 $deadline = (Get-Date).AddSeconds(20)
 do {

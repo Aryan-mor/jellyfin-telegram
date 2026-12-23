@@ -68,6 +68,12 @@ if ($channel -ne 'nightly') { $channel = 'stable' }
 Set-Content -Path $channelFile -Value $channel -Encoding ascii
 
 Write-Host "Downloading kino ($channel)..."
+# After "kino autostart" Windows runs kino outside this session, and only its task can stop it.
+$running = Get-ScheduledTask -TaskName 'kino' -ErrorAction SilentlyContinue | Where-Object State -eq 'Running'
+if ($running) {
+  $running | Stop-ScheduledTask
+  for ($i = 0; $i -lt 40 -and (Get-Process -Name 'kino' -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
+}
 Get-Process -Name 'kino' -ErrorAction SilentlyContinue | Stop-Process -Force
 $zip = Join-Path $env:TEMP 'kino.zip'
 if ($channel -eq 'nightly') {
