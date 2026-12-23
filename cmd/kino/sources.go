@@ -250,12 +250,9 @@ func sourceActions(cat *catalog.Catalog, svc *tgsource.Service, news *newsfeed.S
 		case "news_settings":
 			return nil, saveNewsRules(ctx, news, body)
 		case "discover":
-			if channels == nil {
-				return nil, errors.New("channel index is off")
-			}
 			tag, _ := body["tag"].(string)
 			page := int(number(body["page"]))
-			return channels.Search(ctx, tag, page)
+			return discoverChannels(ctx, channels, tag, page)
 		case "discover_add":
 			return addDiscoveredChannel(ctx, cat, svc, news, body)
 		case "settings":
@@ -403,6 +400,14 @@ func addDiscoveredChannel(ctx context.Context, cat *catalog.Catalog, svc *tgsour
 }
 
 // channelLookup turns an index ref into the text the copier already accepts.
+// discoverChannels asks the channel index for one page. The panel and first-run setup share it.
+func discoverChannels(ctx context.Context, channels *chanindex.Client, tag string, page int) (any, error) {
+	if channels == nil {
+		return nil, errors.New("channel index is off")
+	}
+	return channels.Search(ctx, tag, page)
+}
+
 func channelLookup(ref string) (string, error) {
 	ref = strings.TrimSpace(ref)
 	if strings.HasPrefix(ref, "@") && len(ref) > 1 {

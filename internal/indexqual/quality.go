@@ -25,8 +25,9 @@ var order = []string{"480", "720", "1080", "2k", "4k"}
 
 var known = map[string]bool{"480": true, "720": true, "1080": true, "2k": true, "4k": true}
 
-// reSize finds a picture size in a file name or caption. 2K is 1440p, 4K is 2160p.
-var reSize = regexp.MustCompile(`(?i)\b(2160p|1440p|1080p|720p|480p|4k|2k)\b`)
+// reSize finds a picture size in a file name or caption. 2K is 1440p. 480 covers 480p and
+// smaller. 4k covers 2160p / 4K and larger.
+var reSize = regexp.MustCompile(`(?i)\b(4320p|2160p|1440p|1080p|720p|480p|360p|240p|144p|8k|6k|5k|4k|2k)\b`)
 
 // reCAM matches common cam, telesync, telecine, screener and workprint release tags
 // bounded by release separators or start/end of string.
@@ -159,7 +160,7 @@ func Clean(in []string) (Set, error) {
 // Bucket is the size id of a file, or "" when the name and caption do not say.
 func Bucket(fileName, caption string) string {
 	switch strings.ToLower(reSize.FindString(fileName + "\n" + caption)) {
-	case "480p":
+	case "480p", "360p", "240p", "144p":
 		return "480"
 	case "720p":
 		return "720"
@@ -167,7 +168,7 @@ func Bucket(fileName, caption string) string {
 		return "1080"
 	case "1440p", "2k":
 		return "2k"
-	case "2160p", "4k":
+	case "2160p", "4k", "5k", "6k", "8k", "4320p":
 		return "4k"
 	default:
 		return ""
@@ -297,7 +298,7 @@ func bucketHeight(v int) string {
 		return "1080"
 	case v >= 600:
 		return "720"
-	case v >= 400:
+	case v > 0:
 		return "480"
 	default:
 		return ""
@@ -314,7 +315,7 @@ func bucketWidth(v int) string {
 		return "1080"
 	case v >= 1100:
 		return "720"
-	case v >= 640:
+	case v > 0:
 		return "480"
 	default:
 		return ""

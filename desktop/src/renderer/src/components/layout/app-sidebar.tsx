@@ -45,7 +45,10 @@ interface AppSidebarProps {
 }
 
 export const AppSidebar = ({ groups, version }: AppSidebarProps) => (
-  <Sidebar collapsible="icon" className="select-none">
+  <Sidebar
+    collapsible="icon"
+    className="top-(--title-bar-height) h-[calc(100svh-var(--title-bar-height))] select-none"
+  >
     <SidebarHeader>
       <SidebarMenu>
         <SidebarMenuItem>

@@ -127,6 +127,7 @@ export const state = {
   subdl_set: true,
   gemini_set: false,
   telegram_search: true,
+  auto_update: false,
   index_qualities: ["1080", "2k", "4k"],
   senders: ["@sample_friend", "700700700"],
   local: true,
@@ -495,6 +496,10 @@ export const changes = {
   },
   "/panel/search": ({ on }) => {
     state.telegram_search = on;
+    return { ok: true };
+  },
+  "/panel/auto-update": ({ on }) => {
+    state.auto_update = on;
     return { ok: true };
   },
   "/panel/index-quality": ({ qualities }) => {

@@ -201,6 +201,7 @@ func (b *bot) connect(ctx context.Context) error {
 			return err
 		}
 		_, isAdmin := channel.GetAdminRights()
+		_, inlineReady := self.GetBotInlinePlaceholder()
 		b.mu.Lock()
 		b.api = api
 		b.channel = channel.AsInput()
@@ -209,6 +210,7 @@ func (b *bot) connect(ctx context.Context) error {
 			Ready:        true,
 			ChannelTitle: channel.Title,
 			IsAdmin:      isAdmin || channel.Creator,
+			InlineReady:  inlineReady,
 		}
 		b.mu.Unlock()
 		b.settledOnce.Do(func() { close(b.settledCh) })

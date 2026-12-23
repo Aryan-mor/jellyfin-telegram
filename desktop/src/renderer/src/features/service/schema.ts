@@ -96,6 +96,7 @@ export const serviceStateSchema = z.object({
   subdlSet: flag,
   geminiSet: flag,
   telegramSearch: flag,
+  autoUpdate: flag,
   indexQualities: list(z.string()),
   indexSkipCam: flag,
   senders: list(z.string()),

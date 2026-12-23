@@ -12,12 +12,14 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/Aryan-mor/kino/internal/access"
 	"github.com/Aryan-mor/kino/internal/config"
+	"github.com/Aryan-mor/kino/internal/indexqual"
 	"github.com/Aryan-mor/kino/internal/lang"
 )
 
@@ -50,6 +52,16 @@ type Values struct {
 	// Folder is the one folder the program keeps everything in: Jellyfin, Seerr, the cache and the
 	// library. Empty keeps the current place.
 	Folder string `json:"folder"`
+	// Direct File and News channels chosen during first-run setup.
+	DirectEnabled  bool     `json:"direct_enabled"`
+	DirectAutoAdd  bool     `json:"direct_auto_add"`
+	DirectChannels []string `json:"direct_channels"`
+	NewsEnabled    bool     `json:"news_enabled"`
+	NewsAutoAdd    bool     `json:"news_auto_add"`
+	NewsChannels   []string `json:"news_channels"`
+	// IndexQualities is the picture sizes to keep. Empty means every size.
+	IndexQualities []string `json:"index_qualities"`
+	IndexSkipCam   bool     `json:"index_skip_cam"`
 }
 
 // BotReport is the result of trying one bot.
@@ -119,6 +131,12 @@ type Wizard struct {
 
 	// First says that this start has no settings yet. Set it before Waiting.
 	First bool
+
+	// DataDir is where first-run setup writes onboarding_sources.json. Set it before Handler.
+	DataDir string
+
+	// Discover asks the channel index. Set it before Handler. Nil turns the setup search off.
+	Discover DiscoverFunc
 }
 
 // Mounter adds endpoints to a page, behind that page's code check.
@@ -221,6 +239,7 @@ func (w *Wizard) Handler() http.Handler {
 	mux.HandleFunc("GET /setup/folder", w.guard(w.handleFolderDefault))
 	mux.HandleFunc("POST /setup/verify", w.guard(w.handleVerify))
 	mux.HandleFunc("POST /setup/save", w.guard(w.handleSave))
+	mux.HandleFunc("POST /setup/sources/discover", w.guard(w.trusted(w.handleDiscover)))
 	mux.HandleFunc("GET /setup/status", w.guard(func(rw http.ResponseWriter, _ *http.Request) {
 		w.mu.Lock()
 		out := statusResponse{Status: w.status, Waiting: w.First && !w.isSaved(), Log: append([]string(nil), w.log...)}
@@ -402,8 +421,21 @@ func (w *Wizard) handleSave(rw http.ResponseWriter, r *http.Request) {
 	if code, ok := config.NormalizeUILanguage(v.UILanguage); ok {
 		env["UI_LANGUAGE"] = code
 	}
+	pickedQual, err := indexqual.Clean(v.IndexQualities)
+	if err != nil {
+		writeError(rw, http.StatusBadRequest, err.Error())
+		return
+	}
+	env[indexqual.Key] = pickedQual.Env()
+	env[indexqual.SkipCAMKey] = strconv.FormatBool(v.IndexSkipCam)
+	onboard, err := onboardingOf(v)
+	if err != nil {
+		writeError(rw, http.StatusBadRequest, err.Error())
+		return
+	}
+	var picked map[string]string
 	if folder := strings.TrimSpace(v.Folder); folder != "" {
-		picked, err := w.useFolder(folder)
+		picked, err = w.useFolder(folder)
 		if err != nil {
 			writeError(rw, http.StatusBadRequest, err.Error())
 			return
@@ -414,6 +446,10 @@ func (w *Wizard) handleSave(rw http.ResponseWriter, r *http.Request) {
 	}
 	if err = UpdateEnv(w.env, env); err != nil {
 		writeError(rw, http.StatusInternalServerError, "cannot write the settings file: "+err.Error())
+		return
+	}
+	if err = WriteOnboarding(w.dataDirFor(picked), onboard); err != nil {
+		writeError(rw, http.StatusInternalServerError, "cannot write the channel choices: "+err.Error())
 		return
 	}
 	w.once.Do(func() { close(w.saved) })

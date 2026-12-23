@@ -8,9 +8,11 @@ import { t } from "@/lib/i18n";
 import { restartNeeded } from "@/lib/service";
 import { useStore } from "@/lib/store";
 import { useAutomation } from "./automation";
+import { useDesktopUpdate } from "./desktop-update";
 import { useUpdate } from "./queries";
 import { useInstallUpdate, useRestart } from "./restart";
 import type { ServiceState } from "./schema";
+import { useSyncLocalService } from "./sync-service";
 
 const UNRELEASED = ["0.0.0", "dev", ""];
 
@@ -70,9 +72,52 @@ const UpdateBanner = () => {
   );
 };
 
-// The service updates itself. The app does not, so it asks to be replaced when the two differ.
 const AppVersionBanner = ({ serviceVersion }: { serviceVersion: string }) => {
   const appVersion = useAppInfo().data?.version ?? "";
+  const update = useDesktopUpdate();
+  const downloading =
+    update.supported && (update.status === "available" || update.status === "progress");
+  const ready = update.supported && update.status === "downloaded";
+  if (!update.supported && update.status === "available") {
+    return (
+      <Notice action={<WebLink url={RELEASES}>{t("Release page")}</WebLink>}>
+        {t("Version {{version}} of this app is ready to install.", {
+          version: update.version ?? "",
+        })}
+      </Notice>
+    );
+  }
+  if (downloading) {
+    const version = update.version ?? "";
+    const percent = Math.round(update.percent ?? 0);
+    return (
+      <Notice>
+        {update.status === "progress"
+          ? t("Downloading version {{version}} of this app ({{percent}}%).", { version, percent })
+          : t("Downloading version {{version}} of this app.", { version })}
+      </Notice>
+    );
+  }
+  if (ready) {
+    return (
+      <Notice
+        action={
+          <Button
+            size="sm"
+            onClick={() => {
+              void window.desktop.installUpdate();
+            }}
+          >
+            {t("Restart to update")}
+          </Button>
+        }
+      >
+        {t("Version {{version}} of this app is ready to install.", {
+          version: update.version ?? "",
+        })}
+      </Notice>
+    );
+  }
   if (
     UNRELEASED.includes(appVersion) ||
     UNRELEASED.includes(serviceVersion) ||
@@ -124,6 +169,7 @@ interface BannersProps {
 export const Banners = ({ state, serviceVersion }: BannersProps) => {
   const changed = useStore(restartNeeded);
   const botWaits = state.bots.some((bot) => !bot.connected);
+  useSyncLocalService(serviceVersion);
   return (
     <div className="mx-auto w-full max-w-5xl space-y-2 empty:hidden">
       {state.paused && <PausedBanner />}

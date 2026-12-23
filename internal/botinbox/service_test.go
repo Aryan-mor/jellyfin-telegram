@@ -26,10 +26,12 @@ type sent struct {
 }
 
 type fakeBot struct {
-	sent    []sent
-	cleared []int
-	videos  map[int]*media.File
-	pushed  int
+	sent     []sent
+	cleared  []int
+	videos   map[int]*media.File
+	pushed   int
+	inlined  [][]tgpool.InlineResult
+	inlineID int64
 }
 
 func (b *fakeBot) SendPrivate(_ context.Context, _, _ int64, replyTo int, text string, buttons []tgpool.Button) error {
@@ -45,6 +47,12 @@ func (b *fakeBot) SetPrivateButtons(_ context.Context, _, _ int64, messageID int
 }
 
 func (b *fakeBot) AnswerButton(context.Context, int64, int64) error { b.pushed++; return nil }
+
+func (b *fakeBot) AnswerInline(_ context.Context, _ int64, queryID int64, results []tgpool.InlineResult, _ int) error {
+	b.inlineID = queryID
+	b.inlined = append(b.inlined, results)
+	return nil
+}
 
 func (b *fakeBot) PrivateVideo(_ context.Context, _ int64, id int) (*media.File, error) {
 	return b.videos[id], nil

@@ -4,6 +4,7 @@ import { Shell } from "@/components/layout/shell";
 import { TabbedScreens } from "@/components/layout/tabbed-screens";
 import { ErrorNote } from "@/components/page";
 import { WaitingScreen } from "@/components/waiting-screen";
+import { WindowFrame } from "@/components/window-frame";
 import { AccountsPage } from "@/features/accounts/accounts-page";
 import { AutoFilterPage } from "@/features/auto-filter/auto-filter-page";
 import { AwayPage } from "@/features/away/away-page";
@@ -50,9 +51,11 @@ export const Panel = ({ serviceVersion }: { serviceVersion: string }) => {
   }
   if (!state) {
     return (
-      <main className="flex min-h-svh items-center justify-center p-6">
-        <ErrorNote>{messageOf(error)}</ErrorNote>
-      </main>
+      <WindowFrame>
+        <main className="flex min-h-full items-center justify-center p-6">
+          <ErrorNote>{messageOf(error)}</ErrorNote>
+        </main>
+      </WindowFrame>
     );
   }
   return (

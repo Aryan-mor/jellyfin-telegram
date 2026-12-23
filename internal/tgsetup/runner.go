@@ -312,6 +312,11 @@ func (r *Runner) Reuse(ctx context.Context, o ReuseOptions, progress Step) (Foun
 			return found, err
 		}
 		progress(fmt.Sprintf("New token for @%s", bot.Username), "ok")
+		if err := r.EnableInline(ctx, bot.Username); err != nil {
+			progress("Could not turn on inline search: "+err.Error(), "bad")
+		} else {
+			progress("Inline search on", "ok")
+		}
 		found.Tokens = append(found.Tokens, bot.Token)
 		found.Bots = append(found.Bots, bot.Username)
 		admin := fmt.Sprintf("Making @%s an admin", bot.Username)
@@ -366,7 +371,27 @@ func (r *Runner) newBot(ctx context.Context, name string, progress Step) (Bot, e
 	} else {
 		progress("Bot-to-bot mode on", "ok")
 	}
+	if err := r.EnableInline(ctx, bot.Username); err != nil {
+		progress("Could not turn on inline search: "+err.Error(), "bad")
+	} else {
+		progress("Inline search on", "ok")
+	}
 	return bot, nil
+}
+
+// EnableInline turns on inline mode via @BotFather /setinline for one bot this account owns.
+func (r *Runner) EnableInline(ctx context.Context, username string) error {
+	if r == nil || r.S == nil {
+		return errors.New("no signed-in account")
+	}
+	_, err := r.S.Run(ctx, func(ctx context.Context, api *tg.Client) (any, error) {
+		chat, err := newBotFatherChat(ctx, api)
+		if err != nil {
+			return nil, err
+		}
+		return nil, EnableInline(ctx, chat, username, DefaultInlinePlaceholder)
+	})
+	return err
 }
 
 // AllowBotTalk turns on Bot-to-Bot Communication Mode for one bot this account owns.

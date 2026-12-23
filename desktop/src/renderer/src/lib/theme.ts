@@ -1,8 +1,7 @@
+import { THEMES, type Theme } from "@shared/theme";
 import { createStore, useStore } from "./store";
 
-export const THEMES = ["light", "dark", "system"] as const;
-
-type Theme = (typeof THEMES)[number];
+export { THEMES };
 
 const STORAGE_KEY = "theme";
 const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
@@ -22,8 +21,12 @@ systemDark.addEventListener("change", apply);
 
 export const useTheme = () => useStore(theme);
 
+/** Tells the app the saved theme, so the window buttons match the page. Call once at start. */
+export const syncWindowTheme = () => window.desktop.setTheme(theme.get());
+
 export const setTheme = (next: Theme) => {
   localStorage.setItem(STORAGE_KEY, next);
   theme.set(next);
   apply();
+  void syncWindowTheme();
 };

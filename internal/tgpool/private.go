@@ -41,13 +41,40 @@ type Private struct {
 	URLs []string
 	// Video is nil when the message holds no video.
 	Video *media.File
+	// ViaBot is true when the message was sent via this bot's inline mode.
+	ViaBot bool
 	// QueryID and Button are set for a pressed button.
 	QueryID int64
 	Button  string
+	// InlineQueryID and InlineQuery are set for an inline search (@bot query).
+	InlineQueryID int64
+	InlineQuery   string
+	InlineOffset  string
 }
 
 // Button is one button under a bot's message. Data comes back in Private.Button.
-type Button struct{ Text, Data string }
+// When SwitchInline is non-nil, pressing the button opens inline mode in the current chat
+// with *SwitchInline prefilled as the query.
+type Button struct {
+	Text         string
+	Data         string
+	SwitchInline *string
+}
+
+// SwitchInlineButton returns a button that opens inline search in the current chat.
+func SwitchInlineButton(text, query string) Button {
+	q := query
+	return Button{Text: text, SwitchInline: &q}
+}
+
+// InlineResult is one article result returned for an inline query.
+type InlineResult struct {
+	ID          string
+	Title       string
+	Description string
+	ThumbURL    string
+	MessageText string
+}
 
 // OnPrivate sets who answers the people that write to the bots, and reads what they wrote while
 // nobody was listening. fn must not block.
@@ -106,6 +133,49 @@ func (p *Pool) AnswerButton(ctx context.Context, botID, queryID int64) error {
 		return err
 	}
 	_, err = api.MessagesSetBotCallbackAnswer(ctx, &tg.MessagesSetBotCallbackAnswerRequest{QueryID: queryID})
+	return err
+}
+
+// AnswerInline sends results for one inline search query.
+func (p *Pool) AnswerInline(ctx context.Context, botID, queryID int64, results []InlineResult, cacheTime int) error {
+	b, err := p.findBot(botID)
+	if err != nil {
+		return err
+	}
+	api, _, err := b.conn()
+	if err != nil {
+		return err
+	}
+	out := make([]tg.InputBotInlineResultClass, 0, len(results))
+	for _, r := range results {
+		item := &tg.InputBotInlineResult{
+			ID:   r.ID,
+			Type: "article",
+			SendMessage: &tg.InputBotInlineMessageText{
+				Message:   r.MessageText,
+				NoWebpage: true,
+			},
+		}
+		if r.Title != "" {
+			item.SetTitle(r.Title)
+		}
+		if r.Description != "" {
+			item.SetDescription(r.Description)
+		}
+		if r.ThumbURL != "" {
+			item.SetThumb(tg.InputWebDocument{
+				URL:      r.ThumbURL,
+				MimeType: "image/jpeg",
+			})
+		}
+		out = append(out, item)
+	}
+	_, err = api.MessagesSetInlineBotResults(ctx, &tg.MessagesSetInlineBotResultsRequest{
+		QueryID:   queryID,
+		Results:   out,
+		CacheTime: cacheTime,
+		Private:   true,
+	})
 	return err
 }
 
@@ -274,9 +344,15 @@ func (b *bot) sendPrivate(ctx context.Context, userID int64, replyTo int, text s
 func inlineKeyboard(buttons []Button) *tg.ReplyInlineMarkup {
 	markup := &tg.ReplyInlineMarkup{}
 	for _, button := range buttons {
+		var btype tg.InlineButtonTypeClass
+		if button.SwitchInline != nil {
+			btype = &tg.InlineButtonTypeSwitchInline{SamePeer: true, Query: *button.SwitchInline}
+		} else {
+			btype = &tg.InlineButtonTypeCallback{Data: []byte(button.Data)}
+		}
 		markup.Rows = append(markup.Rows, tg.KeyboardInlineButtonRow{Buttons: []tg.KeyboardInlineButton{{
 			Text: button.Text,
-			Type: &tg.InlineButtonTypeCallback{Data: []byte(button.Data)},
+			Type: btype,
 		}}})
 	}
 	return markup
@@ -345,7 +421,7 @@ func (in *inbox) deliver(p Private) {
 	p.BotID = in.botID
 	in.mu.Lock()
 	fn := in.fn
-	repeated := p.QueryID == 0 && in.known(p.MessageID)
+	repeated := p.QueryID == 0 && p.InlineQueryID == 0 && in.known(p.MessageID)
 	in.mu.Unlock()
 	if !repeated {
 		fn(p)
@@ -460,6 +536,10 @@ func (in *inbox) batch(updates []tg.UpdateClass, users []tg.UserClass) (gap bool
 			in.deliver(Private{
 				UserID: v.UserID, Username: names[v.UserID], MessageID: v.MsgID, QueryID: v.QueryID, Button: string(v.Data),
 			})
+		case *tg.UpdateBotInlineQuery:
+			in.deliver(Private{
+				UserID: v.UserID, Username: names[v.UserID], InlineQueryID: v.QueryID, InlineQuery: v.Query, InlineOffset: v.Offset,
+			})
 		}
 	}
 	return gap
@@ -477,6 +557,7 @@ func (in *inbox) message(raw tg.MessageClass, names map[int64]string) {
 	in.deliver(Private{
 		UserID: peer.UserID, Username: names[peer.UserID], MessageID: m.ID,
 		ReplyTo: replyID(m.ReplyTo), Text: m.Message, URLs: tguser.MessageStartURLs(m), Video: videoOf(m),
+		ViaBot: in.botID != 0 && m.ViaBotID == in.botID,
 	})
 }
 

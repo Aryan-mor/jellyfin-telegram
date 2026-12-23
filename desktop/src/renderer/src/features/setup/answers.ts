@@ -25,6 +25,16 @@ export interface Answers {
   folder: string;
   /** Null after the automatic setup. */
   manual: ManualDetails | null;
+  directOn: boolean;
+  directAutoAdd: boolean;
+  directAutoAddTouched: boolean;
+  directChannels: string[];
+  newsOn: boolean;
+  newsAutoAdd: boolean;
+  newsAutoAddTouched: boolean;
+  newsChannels: string[];
+  indexQualities: string[];
+  indexSkipCam: boolean;
 }
 
 const LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -50,6 +60,16 @@ export const firstAnswers = (): Answers => {
     telegramSearch: true,
     folder: "",
     manual: null,
+    directOn: false,
+    directAutoAdd: true,
+    directAutoAddTouched: false,
+    directChannels: [],
+    newsOn: false,
+    newsAutoAdd: true,
+    newsAutoAddTouched: false,
+    newsChannels: [],
+    indexQualities: [],
+    indexSkipCam: false,
   };
 };
 
@@ -67,15 +87,39 @@ export const isMirrorComplete = ({ kind, title, username, channel }: MirrorAnswe
 const NO_DETAILS: ManualDetails = { apiId: "", apiHash: "", channel: "", bots: "" };
 
 /** The answers in the form `/setup/save` takes. */
-export const toSave = ({ languages, mirror, manual, ...rest }: Answers) => ({
-  ...rest,
+export const toSave = ({
+  languages,
+  mirror,
+  manual,
+  directOn,
+  directAutoAdd,
+  directChannels,
+  newsOn,
+  newsAutoAdd,
+  newsChannels,
+  indexQualities,
+  indexSkipCam,
+  folder,
+  group,
+  telegramSearch,
+}: Answers) => ({
   ...(manual ?? NO_DETAILS),
   auto: manual === null,
   language: languages.join(","),
   uiLanguage: uiLanguage(),
-  folder: rest.folder.trim(),
+  folder: folder.trim(),
+  group,
+  telegramSearch,
   mirror: mirror.kind !== "none",
   mirrorTitle: mirror.kind === "new" ? mirror.title.trim() : "",
   mirrorUsername: mirror.kind === "new" ? cleanUsername(mirror.username) : "",
   mirrorChannel: mirror.kind === "existing" ? mirror.channel.trim() : "",
+  directEnabled: directOn,
+  directAutoAdd: directOn ? directAutoAdd : false,
+  directChannels: directOn ? directChannels : [],
+  newsEnabled: newsOn,
+  newsAutoAdd: newsOn ? newsAutoAdd : false,
+  newsChannels: newsOn ? newsChannels : [],
+  indexQualities,
+  indexSkipCam,
 });

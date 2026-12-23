@@ -15,20 +15,23 @@ const (
 		"https://www.themoviedb.org/movie/603\n" +
 		"tv 1399 S01E02\n\n" +
 		"You can also write the id as the caption of the video. To correct a title, answer the video with the right id."
-	noRefText       = "I found no TMDB id in that. Send a number or a themoviedb.org link."
-	noVideoText     = "Send me the video first, then its TMDB id."
-	goneText        = "I cannot find the video of that message. Please send it again."
-	severalText     = "Several videos are waiting. Answer the right video with its id."
-	severalHomeText = "Several personal videos are waiting. Answer the right video with its name."
-	badButtonText   = "That button is too old. Send the TMDB id again."
-	noAccountText   = "A signed-in Telegram account is needed to open that link."
-	fetchBusyText   = "Several links are already waiting. Send this one again in a moment."
-	fetchWaitText   = "Opening that link. News channels wait until this is done."
-	noLinkText      = "I found no bot link in that post."
-	indexAskText    = "Index this video?"
-	indexYesText    = "Yes, index it"
-	typeMovieText   = "🎬 Movie or Series"
-	typeHomeText    = "🏠 Personal Video"
+	noRefText        = "I found no TMDB id in that. Send a number or a themoviedb.org link."
+	noVideoText      = "Send me the video first, then its TMDB id."
+	goneText         = "I cannot find the video of that message. Please send it again."
+	severalText      = "Several videos are waiting. Answer the right video with its id."
+	severalHomeText  = "Several personal videos are waiting. Answer the right video with its name."
+	badButtonText    = "That button is too old. Send the TMDB id again."
+	noAccountText    = "A signed-in Telegram account is needed to open that link."
+	fetchBusyText    = "Several links are already waiting. Send this one again in a moment."
+	fetchWaitText    = "Opening that link. News channels wait until this is done."
+	noLinkText       = "I found no bot link in that post."
+	indexAskText     = "Index this video?"
+	indexYesText     = "Yes, index it"
+	typeMovieText    = "🎬 Movie or Series"
+	typeHomeText     = "🏠 Personal Video"
+	confirmIndexText = "✅ Confirm & Index"
+	changeSEText     = "✏️ Change S/E"
+	searchAgainText  = "🔍 Search again"
 )
 
 func askTypeText(file string) string {
@@ -48,7 +51,24 @@ func askKindText(tmdb int) string {
 }
 
 func askEpisodeText(title string) string {
-	return title + "\nWhich episode is this? Send it like S01E02."
+	return title + "\nWhich episode is this? Send it like S01E02 or 1 2."
+}
+
+func confirmText(name string, year int, ref naming.Ref, file string) string {
+	icon, kind := "🎬", "movie"
+	if ref.Series {
+		icon, kind = "📺", "episode"
+	}
+	head := icon + " " + titleText(name, year, ref.TMDB)
+	if ref.Series {
+		head += fmt.Sprintf(" — S%02dE%02d", ref.Season, ref.Episode)
+	}
+	lines := []string{head, fmt.Sprintf("TMDB: %d", ref.TMDB)}
+	if file = strings.TrimSpace(file); file != "" {
+		lines = append(lines, "File: "+file)
+	}
+	lines = append(lines, "", "Index this "+kind+"?")
+	return strings.Join(lines, "\n")
 }
 
 func unknownText(ref naming.Ref) string {

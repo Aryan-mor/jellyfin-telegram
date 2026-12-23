@@ -1,8 +1,9 @@
-import { app, BrowserWindow, nativeTheme, session } from "electron";
+import { app, BrowserWindow, session } from "electron";
 import path from "node:path";
 import { APP_ORIGIN } from "./app-protocol";
 import { appIcon } from "./icon";
 import { openLink } from "./links";
+import { followTheme, titleBarOptions } from "./title-bar";
 
 const PRELOAD = path.join(import.meta.dirname, "../preload/index.cjs");
 
@@ -44,7 +45,7 @@ export const openMainWindow = () => {
     autoHideMenuBar: true,
     title: app.isPackaged ? "Kino" : "Kino (dev)",
     icon: appIcon(),
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#020618" : "#ffffff",
+    ...titleBarOptions(),
     webPreferences: {
       preload: PRELOAD,
       contextIsolation: true,
@@ -53,6 +54,7 @@ export const openMainWindow = () => {
     },
   });
   lockDown(window);
+  followTheme(window);
   if (!app.isPackaged) {
     window.on("page-title-updated", (event) => {
       event.preventDefault();

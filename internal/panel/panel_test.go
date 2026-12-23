@@ -724,6 +724,44 @@ func (mounted) Mount(mux *http.ServeMux, prefix string, guard func(http.HandlerF
 	mux.HandleFunc("GET "+prefix+"/requests", guard(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 }
 
+func TestAutoUpdateSetting(t *testing.T) {
+	srv, path := serve(t, nil, nil)
+	res, err := http.Get(srv.URL + "/panel/state?code=secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var st struct {
+		AutoUpdate bool `json:"auto_update"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&st); err != nil {
+		t.Fatal(err)
+	}
+	if st.AutoUpdate {
+		t.Fatal("auto update should be off until it is turned on")
+	}
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/panel/auto-update?code=secret", strings.NewReader(`{"on":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	saved, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved.Body.Close()
+	if saved.StatusCode != http.StatusOK {
+		t.Fatalf("save: %d", saved.StatusCode)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "AUTO_UPDATE=true") {
+		t.Fatalf("settings = %s", body)
+	}
+}
+
 func TestTheRequestQueueIsBehindTheCode(t *testing.T) {
 	h := New(Options{Code: "secret", Requests: mounted{}})
 	for path, want := range map[string]int{"/panel/requests": http.StatusForbidden, "/panel/requests?code=secret": http.StatusNoContent} {

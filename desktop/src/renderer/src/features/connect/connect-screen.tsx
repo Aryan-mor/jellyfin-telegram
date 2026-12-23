@@ -3,6 +3,7 @@ import { linuxInstallCommand } from "@shared/release";
 import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { WindowFrame } from "@/components/window-frame";
 import { useAction } from "@/hooks/use-action";
 import { t } from "@/lib/i18n";
 import { useAppInfo, useConnection } from "./queries";
@@ -119,17 +120,19 @@ export const ConnectScreen = ({ connection }: { connection: BrokenConnection }) 
     other = <RemoteForm />;
   }
   return (
-    <main className="flex min-h-svh items-center justify-center p-6">
-      <Card className="w-full max-w-md">
-        <CardHeader>
-          <CardTitle>{title}</CardTitle>
-          <CardDescription>{text}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {action === null ? <UseThisComputer /> : <LocalActions kind={action} />}
-          {other}
-        </CardContent>
-      </Card>
-    </main>
+    <WindowFrame>
+      <main className="flex min-h-full items-center justify-center p-6">
+        <Card className="w-full max-w-md">
+          <CardHeader>
+            <CardTitle>{title}</CardTitle>
+            <CardDescription>{text}</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {action === null ? <UseThisComputer /> : <LocalActions kind={action} />}
+            {other}
+          </CardContent>
+        </Card>
+      </main>
+    </WindowFrame>
   );
 };

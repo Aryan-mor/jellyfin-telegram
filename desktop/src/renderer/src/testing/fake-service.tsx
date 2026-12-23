@@ -29,6 +29,11 @@ export const fakeService = (answers: Record<string, Answer>) => {
     openLink: notUsed,
     openOnService: notUsed,
     info: () => Promise.resolve({ version: "1.0.0", isLinux: false }),
+    getUpdateState: () => Promise.resolve({ status: "unsupported", supported: false }),
+    checkForUpdates: () => Promise.resolve({ status: "unsupported", supported: false }),
+    installUpdate: () => Promise.resolve(),
+    setTheme: () => Promise.resolve(),
+    onUpdateState: () => () => undefined,
   };
   vi.stubGlobal("desktop", desktop);
   return {

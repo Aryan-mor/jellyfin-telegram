@@ -2,6 +2,7 @@ import { app, BrowserWindow } from "electron";
 import path from "node:path";
 import { registerHandlers } from "./ipc";
 import { restore } from "./service/session";
+import { startUpdater, stopUpdater } from "./updater";
 import { registerAppScheme, serveApp } from "./window/app-protocol";
 import { openMainWindow, refusePermissions } from "./window/main-window";
 import { ICON_ONLY, startWithWindowsAtFirst } from "./window/start-with-windows";
@@ -49,7 +50,9 @@ const start = async () => {
   if (!hasTray() || !process.argv.includes(ICON_ONLY)) {
     openMainWindow();
   }
+  startUpdater();
   app.on("activate", showWindow);
+  app.on("before-quit", stopUpdater);
 };
 
 if (app.requestSingleInstanceLock()) {

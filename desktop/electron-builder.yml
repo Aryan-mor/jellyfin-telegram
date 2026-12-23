@@ -36,3 +36,10 @@ mac:
   category: public.app-category.video
   identity: null
   artifactName: kino-desktop-macos-${arch}.${ext}
+# GitHub Releases is the update feed. Publishing stays with gh release create (--publish never).
+publish:
+  provider: github
+  owner: Aryan-mor
+  repo: kino
+  releaseType: release
+generateUpdatesFilesForAllChannels: true

@@ -17,15 +17,25 @@ import { ManualStep } from "./manual-step";
 import { useSetupStatus } from "./queries";
 import type { Found, SetupInfo } from "./schema";
 import { SignInStep } from "./sign-in-step";
+import { SourcesStep } from "./sources-step";
 
 type StepName =
-  "bots" | "channel" | "connect" | "filter" | "language" | "library" | "manual" | "signIn";
+  | "bots"
+  | "channel"
+  | "connect"
+  | "filter"
+  | "language"
+  | "library"
+  | "manual"
+  | "signIn"
+  | "sources";
 
 const parts = (): { name: string; steps: StepName[] }[] => [
   { name: t("Sign in"), steps: ["connect", "signIn", "manual"] },
   { name: t("Channel"), steps: ["channel"] },
   { name: t("Bots"), steps: ["bots"] },
   { name: t("Library"), steps: ["library"] },
+  { name: t("Channels"), steps: ["sources"] },
   { name: t("Filter"), steps: ["filter"] },
 ];
 
@@ -166,14 +176,29 @@ export const Questions = ({ info }: { info: SetupInfo }) => {
         found={answers.manual ? undefined : found}
         onChange={change}
         onNext={() => {
+          setStep("sources");
+        }}
+      />
+    ),
+    sources: () => (
+      <SourcesStep
+        answers={answers}
+        auto={answers.manual === null}
+        onChange={change}
+        onBack={() => {
+          setStep("library");
+        }}
+        onNext={() => {
           setStep("filter");
         }}
       />
     ),
     filter: () => (
       <FilterStep
+        answers={answers}
+        onChange={change}
         onBack={() => {
-          setStep("library");
+          setStep("sources");
         }}
         onFinish={finish}
       />

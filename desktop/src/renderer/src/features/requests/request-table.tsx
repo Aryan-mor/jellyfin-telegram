@@ -17,7 +17,7 @@ import { remove } from "@/lib/service";
 import { useRefreshRequests } from "./queries";
 import { RequestStatusBadge } from "./request-status";
 import type { MediaRequest } from "./schema";
-import { kindAndYear, Poster } from "./title";
+import { kindAndYear, Poster, TmdbActions } from "./title";
 
 const DeleteButton = ({ id, title }: Pick<MediaRequest, "id" | "title">) => {
   const refresh = useRefreshRequests();
@@ -51,14 +51,17 @@ const DeleteButton = ({ id, title }: Pick<MediaRequest, "id" | "title">) => {
 };
 
 const Row = ({ request }: { request: MediaRequest }) => {
-  const { id, title, mediaType, posterPath, seasons, status, statusMessage } = request;
+  const { id, title, mediaType, tmdbId, posterPath, seasons, status, statusMessage } = request;
   return (
     <TableRow>
       <TableCell>
         <div className="flex items-center gap-3">
           <Poster mediaType={mediaType} posterPath={posterPath} className="w-10" />
           <div className="min-w-0 whitespace-normal">
-            <div className="font-medium">{title}</div>
+            <div className="flex items-center gap-1">
+              <span className="font-medium">{title}</span>
+              <TmdbActions mediaType={mediaType} tmdbId={tmdbId} title={title} />
+            </div>
             <div className="text-xs text-muted-foreground">
               {joined([
                 kindAndYear(request),

@@ -36,6 +36,7 @@ type Bot interface {
 	SendPrivate(ctx context.Context, botID, userID int64, replyTo int, text string, buttons []tgpool.Button) error
 	SetPrivateButtons(ctx context.Context, botID, userID int64, messageID int, buttons []tgpool.Button) error
 	AnswerButton(ctx context.Context, botID, queryID int64) error
+	AnswerInline(ctx context.Context, botID, queryID int64, results []tgpool.InlineResult, cacheTime int) error
 	PrivateVideo(ctx context.Context, botID int64, messageID int) (*media.File, error)
 }
 
@@ -48,7 +49,9 @@ type Titles interface {
 type Service struct {
 	Bot Bot
 	// Titles is nil when no Jellyfin is there to ask. Ids are then taken as they are.
-	Titles  Titles
+	Titles Titles
+	// Search looks up TMDB titles for inline search (@bot query). Nil disables inline search buttons.
+	Search  Searcher
 	Publish func(ctx context.Context, it Item) (file media.File, already bool, err error)
 	// Allowed tells who may use the bots. Anybody else gets no answer.
 	Allowed func(userID int64, username string) bool
@@ -79,10 +82,14 @@ type chat struct{ bot, user int64 }
 
 // draft is a video whose title is not settled yet.
 type draft struct {
-	messageID int
-	video     media.File
-	ref       naming.Ref
-	home      bool
+	messageID  int
+	video      media.File
+	ref        naming.Ref
+	home       bool
+	confirm    bool
+	askEpisode bool
+	title      string
+	year       int
 }
 
 type job struct {
@@ -126,6 +133,14 @@ func (s *Service) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case m := <-s.in:
+			if m.InlineQueryID != 0 {
+				go func(m tgpool.Private) {
+					qctx, cancel := context.WithTimeout(ctx, inlineTimeout)
+					defer cancel()
+					s.handleInline(qctx, m)
+				}(m)
+				continue
+			}
 			actx, cancel := context.WithTimeout(ctx, answerTimeout)
 			s.handle(actx, m)
 			cancel()
@@ -171,6 +186,8 @@ func (s *Service) handle(ctx context.Context, m tgpool.Private) {
 	}
 	c := chat{bot: m.BotID, user: m.UserID}
 	switch {
+	case m.InlineQueryID != 0:
+		s.handleInline(ctx, m)
 	case m.QueryID != 0:
 		s.pressed(ctx, c, m)
 	default:
@@ -206,22 +223,46 @@ func (s *Service) told(ctx context.Context, c chat, m tgpool.Private) {
 		s.say(ctx, c, 0, helpText)
 		return
 	}
-	if m.ReplyTo > 0 {
-		if d := s.waitingHome(c, m.ReplyTo); d != nil {
-			s.nameHome(ctx, c, d, m.Text)
-			return
+	inlineSel := isInlineSelection(m)
+	if !inlineSel {
+		if m.ReplyTo > 0 {
+			if d := s.waitingHome(c, m.ReplyTo); d != nil {
+				s.nameHome(ctx, c, d, m.Text)
+				return
+			}
+			if d := s.waitingEpisode(c, m.ReplyTo); d != nil {
+				s.answerEpisode(ctx, c, d, m.Text)
+				return
+			}
+		} else {
+			if homes := s.waitingHomes(c); len(homes) > 0 {
+				if len(homes) > 1 {
+					s.say(ctx, c, m.MessageID, severalHomeText)
+					return
+				}
+				s.nameHome(ctx, c, homes[0], m.Text)
+				return
+			}
+			if eps := s.waitingEpisodes(c); len(eps) == 1 {
+				if season, episode, ok := naming.ParseSeasonEpisode(m.Text); ok {
+					s.applyEpisode(ctx, c, eps[0], season, episode)
+					return
+				}
+			}
 		}
-	} else if homes := s.waitingHomes(c); len(homes) > 0 {
-		if len(homes) > 1 {
-			s.say(ctx, c, m.MessageID, severalHomeText)
-			return
-		}
-		s.nameHome(ctx, c, homes[0], m.Text)
-		return
 	}
 	ref := naming.ParseRef(m.Text)
 	if ref.TMDB == 0 && ref.Episode == 0 {
+		if eps := s.waitingEpisodes(c); len(eps) == 1 {
+			d := eps[0]
+			s.say(ctx, c, d.messageID, askEpisodeText("📺 "+titleText(d.title, d.year, d.ref.TMDB)))
+			return
+		}
 		s.say(ctx, c, m.MessageID, noRefText)
+		return
+	}
+	if inlineSel && ref.TMDB > 0 {
+		s.handleInlineSelection(ctx, c, m, ref)
 		return
 	}
 	if m.ReplyTo > 0 {
@@ -292,6 +333,35 @@ func (s *Service) pressed(ctx context.Context, c chat, m tgpool.Private) {
 	if err := s.Bot.AnswerButton(ctx, m.BotID, m.QueryID); err != nil {
 		s.Log.Debug("cannot answer a button", "err", err)
 	}
+	if messageID, ok := readConfirmButton(m.Button); ok {
+		s.clearButtons(ctx, c, m.MessageID)
+		d := s.waitingByID(c, messageID)
+		if d == nil || d.ref.TMDB == 0 {
+			s.say(ctx, c, 0, badButtonText)
+			return
+		}
+		if d.ref.Series && d.ref.Episode == 0 {
+			d.askEpisode = true
+			s.keep(c, d)
+			s.say(ctx, c, d.messageID, askEpisodeText("📺 "+titleText(d.title, d.year, d.ref.TMDB)))
+			return
+		}
+		s.start(ctx, c, d, title{name: d.title, year: d.year, series: d.ref.Series})
+		return
+	}
+	if messageID, ok := readChangeSEButton(m.Button); ok {
+		s.clearButtons(ctx, c, m.MessageID)
+		d := s.waitingByID(c, messageID)
+		if d == nil || d.ref.TMDB == 0 {
+			s.say(ctx, c, 0, badButtonText)
+			return
+		}
+		d.askEpisode = true
+		d.ref.Season, d.ref.Episode = 0, 0
+		s.keep(c, d)
+		s.say(ctx, c, d.messageID, askEpisodeText("📺 "+titleText(d.title, d.year, d.ref.TMDB)))
+		return
+	}
 	if home, messageID, ok := readTypeButton(m.Button); ok {
 		s.clearButtons(ctx, c, m.MessageID)
 		d, found := s.recall(ctx, c, messageID)
@@ -359,6 +429,108 @@ func (s *Service) waitingHomes(c chat) []*draft {
 		}
 	}
 	return out
+}
+
+func (s *Service) waitingByID(c chat, messageID int) *draft {
+	for _, d := range s.waiting[c] {
+		if d.messageID == messageID {
+			return d
+		}
+	}
+	return nil
+}
+
+func (s *Service) waitingEpisode(c chat, messageID int) *draft {
+	for _, d := range s.waiting[c] {
+		if d.messageID == messageID && d.askEpisode {
+			return d
+		}
+	}
+	return nil
+}
+
+func (s *Service) waitingEpisodes(c chat) []*draft {
+	var out []*draft
+	for _, d := range s.waiting[c] {
+		if d.askEpisode {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func (s *Service) answerEpisode(ctx context.Context, c chat, d *draft, text string) {
+	season, episode, ok := naming.ParseSeasonEpisode(text)
+	if !ok {
+		s.say(ctx, c, d.messageID, askEpisodeText("📺 "+titleText(d.title, d.year, d.ref.TMDB)))
+		return
+	}
+	s.applyEpisode(ctx, c, d, season, episode)
+}
+
+func (s *Service) applyEpisode(ctx context.Context, c chat, d *draft, season, episode int) {
+	d.ref.Season, d.ref.Episode, d.ref.Series = season, episode, true
+	d.askEpisode = false
+	s.keep(c, d)
+	if d.confirm {
+		s.askConfirm(ctx, c, d)
+		return
+	}
+	s.settle(ctx, c, d)
+}
+
+func (s *Service) handleInlineSelection(ctx context.Context, c chat, m tgpool.Private, ref naming.Ref) {
+	var drafts []*draft
+	if m.ReplyTo > 0 {
+		d, ok := s.recall(ctx, c, m.ReplyTo)
+		if !ok {
+			s.say(ctx, c, m.MessageID, goneText)
+			return
+		}
+		drafts = []*draft{d}
+	} else {
+		all := s.waiting[c]
+		if len(all) == 0 {
+			s.say(ctx, c, m.MessageID, noVideoText)
+			return
+		}
+		if got, problem := s.meant(c, ref); problem == "" {
+			drafts = got
+		} else {
+			// switch_inline_query_current_chat does not set ReplyTo, so fall back to the most recent waiting video.
+			drafts = []*draft{all[len(all)-1]}
+		}
+	}
+	name, year := parseInlineHeader(m.Text)
+	if s.Titles != nil {
+		if foundName, foundYear, ok, err := s.Titles.ByTMDB(ctx, ref.TMDB, ref.Series); err == nil && ok && foundName != "" {
+			name, year = foundName, foundYear
+		}
+	}
+	for _, d := range drafts {
+		d.home = false
+		d.confirm = true
+		d.askEpisode = false
+		d.title = name
+		d.year = year
+		d.ref = ref
+		if ref.Series {
+			parsed := naming.Parse(d.video.FileName, d.video.Caption)
+			if parsed.Episode && parsed.Number > 0 {
+				d.ref.Season, d.ref.Episode = parsed.Season, parsed.Number
+				s.keep(c, d)
+				s.askConfirm(ctx, c, d)
+			} else {
+				d.askEpisode = true
+				s.keep(c, d)
+				s.say(ctx, c, d.messageID, askEpisodeText("📺 "+titleText(d.title, d.year, d.ref.TMDB)))
+			}
+			continue
+		}
+		d.ref.Season, d.ref.Episode = 0, 0
+		s.keep(c, d)
+		s.askConfirm(ctx, c, d)
+	}
 }
 
 func (s *Service) nameHome(ctx context.Context, c chat, d *draft, text string) {
@@ -461,8 +633,12 @@ func (s *Service) find(ctx context.Context, ref naming.Ref, episode bool) ([]tit
 }
 
 func (s *Service) askType(ctx context.Context, c chat, d *draft) {
+	movieBtn := tgpool.Button{Text: typeMovieText, Data: writeTypeButton(false, d.messageID)}
+	if s.Search != nil {
+		movieBtn = tgpool.SwitchInlineButton(typeMovieText, guessQuery(d.video))
+	}
 	buttons := []tgpool.Button{
-		{Text: typeMovieText, Data: writeTypeButton(false, d.messageID)},
+		movieBtn,
 		{Text: typeHomeText, Data: writeTypeButton(true, d.messageID)},
 	}
 	if err := s.Bot.SendPrivate(ctx, c.bot, c.user, d.messageID, askTypeText(d.video.FileName), buttons); err != nil {

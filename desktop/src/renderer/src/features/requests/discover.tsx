@@ -15,7 +15,7 @@ import { create } from "@/lib/service";
 import { useDiscover, useRefreshRequests, type Search } from "./queries";
 import { RequestStatusBadge } from "./request-status";
 import type { Discovered } from "./schema";
-import { kindAndYear, Poster } from "./title";
+import { kindAndYear, Poster, TmdbActions } from "./title";
 
 const TYPES = ["all", "movie", "tv"] as const;
 
@@ -67,9 +67,12 @@ const Result = ({ item }: { item: Discovered }) => (
   <li className="flex gap-3 rounded-lg border bg-background p-3">
     <Poster mediaType={item.mediaType} posterPath={item.posterPath} className="w-16 self-start" />
     <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
-      <h3 className="w-full truncate text-sm font-semibold" title={item.title}>
-        {item.title}
-      </h3>
+      <div className="flex w-full min-w-0 items-center gap-1">
+        <h3 className="min-w-0 truncate text-sm font-semibold" title={item.title}>
+          {item.title}
+        </h3>
+        <TmdbActions mediaType={item.mediaType} tmdbId={item.tmdbId} title={item.title} />
+      </div>
       <p className="text-xs text-muted-foreground">{kindAndYear(item)}</p>
       <p className="line-clamp-2 text-xs text-muted-foreground">{item.overview}</p>
       <div className="mt-auto flex flex-wrap items-center gap-2 pt-1 pb-0.5">

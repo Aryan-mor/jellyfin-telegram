@@ -66,3 +66,26 @@ func TestHomeCaptionAndTitle(t *testing.T) {
 		t.Errorf("HomeTitle(#homemade) = %q, want empty", got)
 	}
 }
+
+func TestParseSeasonEpisode(t *testing.T) {
+	cases := []struct {
+		in     string
+		s, e   int
+		wantOK bool
+	}{
+		{"S01E03", 1, 3, true},
+		{"s2 e12", 2, 12, true},
+		{"1x05", 1, 5, true},
+		{"1 3", 1, 3, true},
+		{"2-10", 2, 10, true},
+		{"۱ ۳", 1, 3, true},
+		{"not an episode", 0, 0, false},
+		{"1 0", 0, 0, false},
+	}
+	for _, tc := range cases {
+		s, e, ok := ParseSeasonEpisode(tc.in)
+		if ok != tc.wantOK || s != tc.s || e != tc.e {
+			t.Errorf("ParseSeasonEpisode(%q) = (%d, %d, %v), want (%d, %d, %v)", tc.in, s, e, ok, tc.s, tc.e, tc.wantOK)
+		}
+	}
+}

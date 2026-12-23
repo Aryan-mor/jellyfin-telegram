@@ -5,6 +5,11 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Matches TITLE_BAR_HEIGHT in src/shared/theme.ts. */
+:root {
+  --title-bar-height: 3.5rem;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -22,6 +27,16 @@
   }
   body {
     @apply min-h-svh w-full bg-background text-foreground has-[div[data-variant='inset']]:bg-sidebar;
+  }
+
+  /* The title bar moves the window. What can be pressed on it, and what opens over it, must not. */
+  .title-bar :is(a, button, input, select, textarea, [role="button"], [tabindex]),
+  [data-radix-popper-content-wrapper],
+  [role="dialog"],
+  [role="alertdialog"],
+  [role="listbox"],
+  [data-slot$="-overlay"] {
+    -webkit-app-region: no-drag;
   }
 
   /* Override Radix scroll locking for sticky headers */
@@ -43,6 +58,15 @@
       font-size: 16px !important;
     }
   }
+}
+
+/* The top of the window: it moves the window, and keeps clear of the window buttons.
+   The buttons do not follow the text direction, so the sides here are left and right, not start and end. */
+@utility title-bar {
+  -webkit-app-region: drag;
+  user-select: none;
+  padding-left: calc(env(titlebar-area-x, 0px) + 1rem);
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 0.5rem);
 }
 
 /* Something to press: it stands on a 2px edge, and sinks onto it. */

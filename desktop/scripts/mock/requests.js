@@ -63,6 +63,7 @@ export const reads = {
     localUrl,
     lanUrls: state.addresses.map(({ url }) => url),
     adminUsername: "admin",
+    adminPassword: "kino-sample-9f2k",
     credentialsFile: String.raw`D:\Sample\data\kino-credentials.json`,
     tmdbConfigured: true,
     library: { movies: 214, shows: 38, episodes: 912 },

@@ -23,7 +23,7 @@ func clearEnv(t *testing.T) {
 			key == "FFPROBE_PATH" || key == "LIBRARY_DIR" || key == "DATA_DIR" ||
 			key == "CACHE_MAX_GB" || key == "SYNC_INTERVAL_SECONDS" ||
 			key == "SIGNED_LIBRARY" || key == "INBOX_DELETE_ORIGINALS" || key == "TELEGRAM_SEARCH" || key == "UI_LANGUAGE" ||
-			key == "HASHTAG_INDEX_BOT" || key == "TMDB_API_KEY" {
+			key == "HASHTAG_INDEX_BOT" || key == "TMDB_API_KEY" || key == "AUTO_UPDATE" {
 			t.Setenv(key, "")
 			os.Unsetenv(key)
 		}
@@ -112,6 +112,9 @@ func TestLoadValid(t *testing.T) {
 	if !c.TelegramSearch {
 		t.Error("telegram search is on unless turned off")
 	}
+	if c.AutoUpdate {
+		t.Error("auto update is off unless turned on")
+	}
 	if c.SearchMaxDiscovered != 50 || c.SearchPromoteAt != 10 || c.HashtagIndexBot != DefaultHashtagIndexBot || c.ChannelIndexBot != DefaultChannelIndexBot {
 		t.Errorf("search defaults discovered=%d promote=%d index=%q channel=%q", c.SearchMaxDiscovered, c.SearchPromoteAt, c.HashtagIndexBot, c.ChannelIndexBot)
 	}
@@ -122,6 +125,10 @@ func TestLoadValid(t *testing.T) {
 	c, err = load(t, validEnv+"TELEGRAM_SEARCH=false\n")
 	if err != nil || c.TelegramSearch {
 		t.Fatalf("search off: %+v %v", c.TelegramSearch, err)
+	}
+	c, err = load(t, validEnv+"AUTO_UPDATE=true\n")
+	if err != nil || !c.AutoUpdate {
+		t.Fatalf("auto update on: %+v %v", c.AutoUpdate, err)
 	}
 }
 

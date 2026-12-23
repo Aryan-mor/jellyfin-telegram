@@ -76,9 +76,11 @@ func serve(ctx context.Context, cfg config.Config, envPath string, log *slog.Log
 		return err
 	}
 	wizard.AutoFilter = autoFilter(envPath)
+	wizard.DataDir = cfg.DataDir
 	if abs, err := filepath.Abs(cfg.DataDir); err == nil {
 		// The page asks for one folder. By default that is the one that already holds data.
 		wizard.DefaultFolder = filepath.Dir(abs)
+		wizard.DataDir = abs
 	}
 	firstSetup := cfg.NeedsSetup()
 	wizard.First = firstSetup
@@ -102,7 +104,9 @@ func serve(ctx context.Context, cfg config.Config, envPath string, log *slog.Log
 		fmt.Printf("    code %s\n\n", wizard.Code())
 		watchSetup(wizard)
 		wizard.SetStatus(setup.Status{Stage: "Waiting for you in the app"})
-		wizard.SetAuto(newAutoSetup(ctx, filepath.Join(cfg.DataDir, "users"), log))
+		auto := newAutoSetup(ctx, filepath.Join(cfg.DataDir, "users"), log)
+		wizard.SetAuto(auto)
+		wizard.Discover = setupDiscover(auto, log)
 
 		select {
 		case <-wizard.Saved():
@@ -324,6 +328,7 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 	sources := startSources(cfg, envPath, cat, users, log)
 	news, resolver, turn := startNews(ctx, cfg, cat, users, sources, log)
 	allowBotTalk(ctx, pool, users, cat, []string{cfg.HashtagIndexBot, cfg.ChannelIndexBot}, log)
+	allowBotInline(ctx, pool, users, cat, log)
 	tagIndex := startHashIndex(ctx, cfg, cat, pool, users, log)
 	channelIndex := startChannelIndex(ctx, cfg, cat, pool, sources, news, users, log)
 	var asked *requestQueue
@@ -374,6 +379,15 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 	if news != nil {
 		go news.Run(ctx)
 	}
+	var direct directOnboard
+	if sources != nil {
+		direct = sources
+	}
+	var newsPick newsOnboard
+	if news != nil {
+		newsPick = news
+	}
+	applyOnboardingSources(ctx, cfg.DataDir, direct, newsPick, users, log)
 	go (&mirror.Service{
 		Cat: cat, Copy: pool.CopyToMirror, Log: log, Settings: envPath,
 		Width:     pool.ReadyCount,
@@ -388,6 +402,23 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 	if g := hub.Get(); g != nil {
 		go g.Run(ctx)
 	}
+	go version.RunAuto(ctx, version.Auto{
+		Enabled: func() bool {
+			fresh, err := config.Reload(envPath)
+			if err != nil {
+				return cfg.AutoUpdate
+			}
+			return fresh.AutoUpdate
+		},
+		Playing: engine.Playing,
+		Apply: func(ctx context.Context) error {
+			if err := version.Install(ctx); err != nil {
+				return err
+			}
+			return scheduleRestart(restartStop)
+		},
+		Log: log,
+	})
 	log.Info("serving", "addr", cfg.GatewayListen)
 
 	var prober *jellyfin.Prober
@@ -607,11 +638,24 @@ func settingsPanel(envPath, dataDir string, wizard *setup.Wizard, pool *tgpool.P
 		MirrorDo:     mirrorsDo(cat, pool, users, channel),
 		MirrorCreate: jobs.mirrorCreate(cat, pool, users, envPath, channel),
 		BotCreate:    jobs.botCreate(users, envPath, channel),
-		Job:          jobs.view,
-		Forum:        forumView(cat, hub),
-		ForumDo:      forumDo(envPath, cat, hub, pool),
-		Verify:       verifyTelegram(dataDir, log),
-		Restart:      func() error { return scheduleRestart(restartStop) },
+		OnBotAdded: func(usernames []string) {
+			if users == nil {
+				return
+			}
+			go func() {
+				bctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+				defer cancel()
+				runner := &tgsetup.Runner{S: users}
+				for _, name := range usernames {
+					enableInlineForBot(bctx, runner, cat, name, log)
+				}
+			}()
+		},
+		Job:     jobs.view,
+		Forum:   forumView(cat, hub),
+		ForumDo: forumDo(envPath, cat, hub, pool),
+		Verify:  verifyTelegram(dataDir, log),
+		Restart: func() error { return scheduleRestart(restartStop) },
 		ApplyUpdate: func(ctx context.Context) error {
 			if err := version.Install(ctx); err != nil {
 				return err

@@ -14,6 +14,19 @@ const api: DesktopApi = {
   openLink: (url) => ipcRenderer.invoke(Channel.OpenLink, url),
   openOnService: (path) => ipcRenderer.invoke(Channel.OpenOnService, path),
   info: () => ipcRenderer.invoke(Channel.Info),
+  getUpdateState: () => ipcRenderer.invoke(Channel.GetUpdateState),
+  checkForUpdates: () => ipcRenderer.invoke(Channel.CheckForUpdates),
+  installUpdate: () => ipcRenderer.invoke(Channel.InstallUpdate),
+  setTheme: (theme) => ipcRenderer.invoke(Channel.SetTheme, theme),
+  onUpdateState: (listener) => {
+    const wrapped = (_event: unknown, state: Parameters<typeof listener>[0]) => {
+      listener(state);
+    };
+    ipcRenderer.on(Channel.UpdateStateEvent, wrapped);
+    return () => {
+      ipcRenderer.removeListener(Channel.UpdateStateEvent, wrapped);
+    };
+  },
 };
 
 contextBridge.exposeInMainWorld("desktop", api);

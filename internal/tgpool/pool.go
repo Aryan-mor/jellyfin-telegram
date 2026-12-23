@@ -55,6 +55,7 @@ type BotStatus struct {
 	Err          error
 	ChannelTitle string
 	IsAdmin      bool
+	InlineReady  bool
 }
 
 // worker is one bot connection. The interface lets tests replace Telegram.

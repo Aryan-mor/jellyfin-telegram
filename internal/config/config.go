@@ -128,6 +128,8 @@ type Config struct {
 	TrendingMaxPerDay int
 	// InboxDeleteOriginals removes an inbox file after it has been copied to Ready.
 	InboxDeleteOriginals bool
+	// AutoUpdate installs a newer release by itself when nothing is playing. Off until AUTO_UPDATE=true.
+	AutoUpdate bool
 }
 
 // DefaultHashtagIndexBot is the public hashtag index. A library bot uses it unless
@@ -346,6 +348,7 @@ func Load(envPath string) (Config, error) {
 	c.TrendingExcludeGenres = get("TRENDING_EXCLUDE_GENRES", "")
 	c.TrendingMaxPerDay = getInt("TRENDING_MAX_PER_DAY", 10, fail)
 	c.InboxDeleteOriginals = strings.EqualFold(get("INBOX_DELETE_ORIGINALS", ""), "true")
+	c.AutoUpdate = strings.EqualFold(get("AUTO_UPDATE", ""), "true") || get("AUTO_UPDATE", "") == "1"
 	c.UploadHours = get("UPLOAD_HOURS", "")
 	if _, _, err := ParseHours(c.UploadHours); err != nil {
 		fail("UPLOAD_HOURS: %v", err)

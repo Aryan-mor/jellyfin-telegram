@@ -103,6 +103,8 @@ type Options struct {
 	MirrorCreate func(r *http.Request, body map[string]any) (any, error)
 	// BotCreate starts a background job. action is "create" or "reuse".
 	BotCreate func(r *http.Request, action string, body map[string]any) (any, error)
+	// OnBotAdded is called after a bot token is manually added so background setup (e.g. /setinline) can run.
+	OnBotAdded func(usernames []string)
 	// Job is the latest create job. Nil means none has been wired.
 	Job func() JobView
 	// Restart starts the program again so new settings apply. Nil means the button is not available.
@@ -182,6 +184,7 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("GET /panel/series", p.guard(p.handleSeries))
 	mux.HandleFunc("POST /panel/forum/{action}", p.guard(p.handleForumAction))
 	mux.HandleFunc("POST /panel/search", p.guard(p.handleSearch))
+	mux.HandleFunc("POST /panel/auto-update", p.guard(p.handleAutoUpdate))
 	mux.HandleFunc("POST /panel/index-quality", p.guard(p.handleIndexQuality))
 	mux.HandleFunc("POST /panel/senders", p.guard(p.handleSenders))
 	mux.HandleFunc("POST /panel/restart", p.guard(p.handleRestart))
@@ -292,6 +295,7 @@ type state struct {
 	Seerr          bool      `json:"seerr"`
 	Pace           any       `json:"pace,omitempty"`
 	TelegramSearch bool      `json:"telegram_search"`
+	AutoUpdate     bool      `json:"auto_update"`
 	IndexQualities []string  `json:"index_qualities,omitempty"`
 	IndexSkipCam   bool      `json:"index_skip_cam"`
 	Senders        []string  `json:"senders"`
@@ -334,6 +338,21 @@ func (p *panel) handleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := setup.UpdateEnv(p.o.EnvPath, map[string]string{"TELEGRAM_SEARCH": strconv.FormatBool(*body.On)}); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (p *panel) handleAutoUpdate(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		On *bool `json:"on"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.On == nil {
+		writeError(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if err := setup.UpdateEnv(p.o.EnvPath, map[string]string{"AUTO_UPDATE": strconv.FormatBool(*body.On)}); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -885,7 +904,7 @@ func (p *panel) handleSettings(w http.ResponseWriter, r *http.Request) {
 	// That check is what hangs the save while the bots are in a flood wait, and the
 	// keys are written only after it returns, so the page sits there with no error.
 	if apiID != cur.apiID || hash != cur.hash || channel != cur.channel {
-		if err := p.commit(r, apiID, hash, channel, language, cur.tokens); err != nil {
+		if _, err := p.commit(r, apiID, hash, channel, language, cur.tokens); err != nil {
 			writePanelError(w, err)
 			return
 		}
@@ -994,33 +1013,42 @@ func (p *panel) handleBots(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "nothing to change")
 		return
 	}
-	if err := p.commit(r, cur.apiID, cur.hash, cur.channel, cur.language, tokens); err != nil {
+	report, err := p.commit(r, cur.apiID, cur.hash, cur.channel, cur.language, tokens)
+	if err != nil {
 		writePanelError(w, err)
 		return
+	}
+	if p.o.OnBotAdded != nil && len(report.Bots) > 0 {
+		if last := strings.TrimPrefix(strings.TrimSpace(report.Bots[len(report.Bots)-1].Name), "@"); last != "" && !strings.HasPrefix(last, "bot ") {
+			p.o.OnBotAdded([]string{last})
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "restart": true})
 }
 
 // commit checks the bots, then writes the file. A failed check leaves the file as it was.
-func (p *panel) commit(r *http.Request, apiID int, hash string, channel int64, language string, tokens []string) error {
+func (p *panel) commit(r *http.Request, apiID int, hash string, channel int64, language string, tokens []string) (setup.Report, error) {
+	var report setup.Report
 	if p.o.Verify != nil {
-		report, err := p.o.Verify(r.Context(), apiID, hash, channel, tokens)
+		var err error
+		report, err = p.o.Verify(r.Context(), apiID, hash, channel, tokens)
 		if err != nil {
-			return err
+			return report, err
 		}
 		for _, b := range report.Bots {
 			if !b.OK {
-				return &rejected{report: report}
+				return report, &rejected{report: report}
 			}
 		}
 	}
-	return setup.UpdateEnv(p.o.EnvPath, map[string]string{
+	err := setup.UpdateEnv(p.o.EnvPath, map[string]string{
 		"TELEGRAM_API_ID":     fmt.Sprint(apiID),
 		"TELEGRAM_API_HASH":   hash,
 		"TELEGRAM_CHANNEL_ID": fmt.Sprint(channel),
 		"TELEGRAM_BOT_TOKENS": strings.Join(tokens, ","),
 		"SUBTITLE_LANGUAGE":   language,
 	})
+	return report, err
 }
 
 type rejected struct{ report setup.Report }
@@ -1054,6 +1082,7 @@ type fileSettings struct {
 	uiLanguage     string
 	tokens         []string
 	telegramSearch bool
+	autoUpdate     bool
 	indexQualities []string
 	indexSkipCam   bool
 	senders        []string
@@ -1092,6 +1121,7 @@ func readFile(path string) (fileSettings, error) {
 	if v, ok := m["TELEGRAM_SEARCH"]; ok && strings.EqualFold(strings.TrimSpace(v), "false") {
 		s.telegramSearch = false
 	}
+	s.autoUpdate = strings.EqualFold(strings.TrimSpace(m["AUTO_UPDATE"]), "true") || strings.TrimSpace(m["AUTO_UPDATE"]) == "1"
 	if q, err := indexqual.Parse(m[indexqual.Key]); err == nil {
 		s.indexQualities = q.IDs()
 	}
@@ -1111,7 +1141,7 @@ func (p *panel) snapshot() (state, error) {
 			live[b.ID] = b
 		}
 	}
-	s := state{ChannelID: cur.channel, Language: cur.language, UILanguage: cur.uiLanguage, SubDLSet: cur.subdlSet, GeminiSet: cur.geminiSet, Bots: []botView{}, Seerr: p.o.Seerr, Accounts: []Account{}, TelegramSearch: cur.telegramSearch, IndexQualities: cur.indexQualities, IndexSkipCam: cur.indexSkipCam, Senders: cur.senders}
+	s := state{ChannelID: cur.channel, Language: cur.language, UILanguage: cur.uiLanguage, SubDLSet: cur.subdlSet, GeminiSet: cur.geminiSet, Bots: []botView{}, Seerr: p.o.Seerr, Accounts: []Account{}, TelegramSearch: cur.telegramSearch, AutoUpdate: cur.autoUpdate, IndexQualities: cur.indexQualities, IndexSkipCam: cur.indexSkipCam, Senders: cur.senders}
 	// The API this build ships with is not a value the person chose. The panel says "default"
 	// and never sends that id, even when only the hash was replaced.
 	if defID, defHash, ok := config.DefaultAPI(); ok && cur.apiID == defID && cur.hash == defHash {

@@ -6,28 +6,34 @@ import { useAction } from "@/hooks/use-action";
 import { t } from "@/lib/i18n";
 import { write } from "@/lib/service";
 
-const SIZES = [
-  { id: "480", label: "480" },
-  { id: "720", label: "720" },
-  { id: "1080", label: "1080" },
-  { id: "2k", label: "2K" },
-  { id: "4k", label: "4K" },
+const qualityOptions = (): { id: string; label: string }[] => [
+  { id: "480", label: t("≤ 480p") },
+  { id: "720", label: t("720p") },
+  { id: "1080", label: t("1080p") },
+  { id: "2k", label: t("2K") },
+  { id: "4k", label: t("4K ≤") },
 ];
 
-/** Which picture sizes the library keeps, and whether CAM/TS/Screener copies are skipped. */
-export const IndexQuality = ({
-  picked,
-  skipCam = false,
-}: {
+interface IndexQualityProps {
   picked: string[];
   skipCam?: boolean;
-}) => {
+  /** When set, the choice stays in the setup answers instead of being saved at once. */
+  onPick?: (qualities: string[], skipCam: boolean) => void;
+}
+
+/** Which picture sizes the library keeps, and whether CAM/TS/Screener copies are skipped. */
+export const IndexQuality = ({ picked, skipCam = false, onPick }: IndexQualityProps) => {
   const refresh = useRefreshState();
   const { busy, start } = useAction<"save">();
+  const sizes = qualityOptions();
   const save = (qualities: string[], nextSkipCam = skipCam) => {
+    if (onPick) {
+      onPick(qualities, nextSkipCam);
+      return;
+    }
     start("save", async () => {
       await write("/panel/index-quality", {
-        qualities: qualities.length === SIZES.length ? [] : qualities,
+        qualities: qualities.length === sizes.length ? [] : qualities,
         skipCam: nextSkipCam,
       });
       await refresh();
@@ -52,7 +58,7 @@ export const IndexQuality = ({
           }}
         />
         <CheckGroup
-          options={SIZES}
+          options={sizes}
           value={picked}
           disabled={busy !== null}
           onChange={(qualities) => {

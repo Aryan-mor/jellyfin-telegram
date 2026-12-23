@@ -1,5 +1,6 @@
 import { remoteServerSchema } from "@shared/connection";
 import { Channel, serviceRequestSchema, type AppInfo } from "@shared/desktop-api";
+import { THEMES } from "@shared/theme";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, type IpcMainInvokeEvent } from "electron";
 import { z } from "zod";
 import { installService, startService } from "./service/launch";
@@ -11,8 +12,10 @@ import {
   request,
   serviceAddress,
 } from "./service/session";
+import { checkForUpdates, getUpdateState, installUpdate } from "./updater";
 import { openLink } from "./window/links";
 import { windowOrigin } from "./window/main-window";
+import { applyTheme } from "./window/title-bar";
 
 type Handler = (argument: unknown, event: IpcMainInvokeEvent) => unknown;
 
@@ -68,4 +71,10 @@ export const registerHandlers = () => {
     version: app.getVersion(),
     isLinux: process.platform === "linux",
   }));
+  handle(Channel.GetUpdateState, getUpdateState);
+  handle(Channel.CheckForUpdates, checkForUpdates);
+  handle(Channel.InstallUpdate, installUpdate);
+  handle(Channel.SetTheme, (raw) => {
+    applyTheme(z.enum(THEMES).parse(raw));
+  });
 };

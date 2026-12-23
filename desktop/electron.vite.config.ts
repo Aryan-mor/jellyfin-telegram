@@ -8,6 +8,12 @@ const shared = path.resolve("src/shared");
 export default defineConfig({
   main: {
     resolve: { alias: { "@shared": shared } },
+    // Packaged files are only out/ and package.json, so production deps must be bundled.
+    // Electron itself stays external: the runtime provides it.
+    build: {
+      externalizeDeps: false,
+      rolldownOptions: { external: ["electron"] },
+    },
   },
   // A sandboxed preload can only be one CommonJS file, so nothing in it may stay external.
   preload: {

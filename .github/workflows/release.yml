@@ -116,6 +116,8 @@ jobs:
             desktop/dist/*.AppImage
             desktop/dist/*.dmg
             desktop/dist/*.zip
+            desktop/dist/*.yml
+            desktop/dist/*.blockmap
           if-no-files-found: error
 
   publish:
@@ -128,8 +130,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          path: dist
-          merge-multiple: true
+          path: artifacts
+      - name: collect release files
+        run: node .github/collect-release-files.mjs
       - name: publish release
         env:
           GH_TOKEN: ${{ github.token }}

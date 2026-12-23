@@ -2,7 +2,68 @@ export const RELEASES = "https://github.com/Aryan-mor/kino/releases";
 
 const FROM_SOURCE = "0.0.0";
 
+const UNRELEASED = ["0.0.0", "dev", ""];
+
 const isNightly = (version: string) => version.includes("-nightly.");
+
+interface ParsedVersion {
+  core: number[];
+  /** The nightly number, or null for a stable release. */
+  nightly: number | null;
+}
+
+const parseVersion = (version: string): ParsedVersion | null => {
+  const [core, nightly, ...rest] = version.trim().replace(/^v/, "").split("-nightly.");
+  if (core === undefined || rest.length > 0 || core.includes("-")) {
+    return null;
+  }
+  const numbers = core.split(".").map((piece) => Number(piece));
+  if (numbers.some((n) => !Number.isInteger(n))) {
+    return null;
+  }
+  if (nightly === undefined) {
+    return { core: numbers, nightly: null };
+  }
+  const count = Number(nightly);
+  return Number.isInteger(count) && count >= 1 ? { core: numbers, nightly: count } : null;
+};
+
+const compareNumbers = (a: number[], b: number[]) => {
+  const n = Math.max(a.length, b.length);
+  for (let i = 0; i < n; i += 1) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) {
+      return diff;
+    }
+  }
+  return 0;
+};
+
+/** True when a is a later version than b. A stable release outranks its nightlies. */
+export const newerVersion = (a: string, b: string) => {
+  const pa = parseVersion(a);
+  const pb = parseVersion(b);
+  if (pa === null || pb === null) {
+    return false;
+  }
+  const core = compareNumbers(pa.core, pb.core);
+  if (core !== 0) {
+    return core > 0;
+  }
+  if (pa.nightly === pb.nightly) {
+    return false;
+  }
+  if (pa.nightly === null) {
+    return true;
+  }
+  return pb.nightly !== null && pa.nightly > pb.nightly;
+};
+
+/** True when both versions are real releases and the app is ahead of the service. */
+export const appNewerThanService = (appVersion: string, serviceVersion: string) =>
+  !UNRELEASED.includes(appVersion) &&
+  !UNRELEASED.includes(serviceVersion) &&
+  newerVersion(appVersion, serviceVersion);
 
 /** Keeps a nightly app from installing a stable service. */
 export const channelSetting = (version: string) =>

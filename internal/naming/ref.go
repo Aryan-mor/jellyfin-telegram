@@ -20,6 +20,8 @@ var (
 	reRefID = regexp.MustCompile(`(?i)^\W*(?:(movie|film|tv|series|show)\b\W*)?(?:tmdb(?:id)?\b?\W*)?(?:(movie|film|tv|series|show)\b\W*)?(\d{1,9})\W*$`)
 	// reRefEpisode is an episode as people type it: S01E02, s1 e2, 1x02.
 	reRefEpisode = regexp.MustCompile(`(?i)\b(?:S(\d{1,2})[\s._-]*E(\d{1,4})|(\d{1,2})x(\d{1,4}))\b`)
+	// reSeasonEpisodePair is a bare season and episode pair like "1 3", "1-3", "1/3", "1, 3".
+	reSeasonEpisodePair = regexp.MustCompile(`^\s*(\d{1,2})\s*[\s,:/-]+\s*(\d{1,4})\s*$`)
 )
 
 // ParseRef reads a TMDB link or number, with or without an episode, from a short message. Text that
@@ -54,6 +56,29 @@ func ParseRef(text string) Ref {
 		ref.Series = true
 	}
 	return ref
+}
+
+// ParseSeasonEpisode parses an episode reply such as "S01E03", "s1 e3", "1x03", or "1 3".
+func ParseSeasonEpisode(text string) (season, episode int, ok bool) {
+	text = strings.TrimSpace(faDigits.Replace(text))
+	if text == "" {
+		return 0, 0, false
+	}
+	if m := reRefEpisode.FindStringSubmatch(text); m != nil {
+		s, _ := strconv.Atoi(m[1] + m[3])
+		e, _ := strconv.Atoi(m[2] + m[4])
+		if e > 0 {
+			return s, e, true
+		}
+	}
+	if m := reSeasonEpisodePair.FindStringSubmatch(text); m != nil {
+		s, _ := strconv.Atoi(m[1])
+		e, _ := strconv.Atoi(m[2])
+		if e > 0 {
+			return s, e, true
+		}
+	}
+	return 0, 0, false
 }
 
 // RefCaption is the caption that makes Parse read exactly this title: a name, the episode and the

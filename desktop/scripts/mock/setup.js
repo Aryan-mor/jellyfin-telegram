@@ -48,6 +48,11 @@ export const changes = {
   },
   "/setup/folder": () => ({ free: 9e10, exists: false }),
   "/setup/auto-filter": (filter) => ({ filter, configured: true }),
+  "/setup/sources/discover": ({ page }) => ({
+    page: page ?? 1,
+    pages: 1,
+    items: [{ ref: "@sample_films", score: 3, members: 1200, title: "Sample films" }],
+  }),
   "/setup/save": () => {
     savedAt = Date.now();
     return { ok: true };

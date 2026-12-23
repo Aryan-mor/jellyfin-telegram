@@ -11,6 +11,10 @@ describe("first answers", () => {
       mirrorChannel: "",
       apiId: "",
       group: true,
+      directEnabled: false,
+      newsEnabled: false,
+      indexQualities: [],
+      indexSkipCam: false,
     });
   });
 });
@@ -38,6 +42,30 @@ describe("toSave", () => {
       auto: false,
       language: "fa,en",
       ...manual,
+    });
+  });
+
+  it("sends the channel and quality choices from setup", () => {
+    const answers = {
+      ...firstAnswers(),
+      directOn: true,
+      directAutoAdd: false,
+      directChannels: ["@films"],
+      newsOn: true,
+      newsAutoAdd: true,
+      newsChannels: ["@news"],
+      indexQualities: ["1080", "4k"],
+      indexSkipCam: true,
+    };
+    expect(toSave(answers)).toMatchObject({
+      directEnabled: true,
+      directAutoAdd: false,
+      directChannels: ["@films"],
+      newsEnabled: true,
+      newsAutoAdd: true,
+      newsChannels: ["@news"],
+      indexQualities: ["1080", "4k"],
+      indexSkipCam: true,
     });
   });
 

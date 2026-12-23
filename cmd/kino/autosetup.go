@@ -271,6 +271,15 @@ func (a *autoSetup) Stop() {
 	a.stopLocked()
 }
 
+// TalkToBot sends a message as the setup account. Channel index search during first-run setup uses this.
+func (a *autoSetup) TalkToBot(ctx context.Context, username, text string, wait time.Duration) (string, error) {
+	users, err := a.current()
+	if err != nil {
+		return "", err
+	}
+	return users.TalkToBot(ctx, username, text, wait)
+}
+
 func (a *autoSetup) stopLocked() {
 	if a.users == nil {
 		return

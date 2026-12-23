@@ -110,3 +110,46 @@ func TestInboxLeavesMessagesWhenNobodyListens(t *testing.T) {
 		t.Error("a message was used up with nobody to answer it")
 	}
 }
+
+func TestInboxDeliversInlineQueriesAndViaBot(t *testing.T) {
+	in, got := openInbox(t, t.TempDir())
+	in.handle(&tg.Updates{
+		Users: []tg.UserClass{&tg.User{ID: 5, Username: "sam", AccessHash: 77}},
+		Updates: []tg.UpdateClass{
+			&tg.UpdateBotInlineQuery{QueryID: 101, UserID: 5, Query: "inception", Offset: ""},
+			&tg.UpdateBotInlineQuery{QueryID: 102, UserID: 5, Query: "matrix", Offset: ""},
+			&tg.UpdateNewMessage{
+				Message: &tg.Message{ID: 20, PeerID: &tg.PeerUser{UserID: 5}, ViaBotID: 9, Message: "🎬 Inception (2010)\nhttps://www.themoviedb.org/movie/27205"},
+				Pts:     20, PtsCount: 1,
+			},
+		},
+	})
+	if len(*got) != 3 {
+		t.Fatalf("got %d updates, want 3: %+v", len(*got), *got)
+	}
+	q1, q2, msg := (*got)[0], (*got)[1], (*got)[2]
+	if q1.InlineQueryID != 101 || q1.InlineQuery != "inception" || q1.Username != "sam" {
+		t.Errorf("q1 = %+v", q1)
+	}
+	if q2.InlineQueryID != 102 || q2.InlineQuery != "matrix" {
+		t.Errorf("q2 = %+v", q2)
+	}
+	if !msg.ViaBot || msg.MessageID != 20 {
+		t.Errorf("msg = %+v", msg)
+	}
+
+	kb := inlineKeyboard([]Button{
+		SwitchInlineButton("Search", "Inception"),
+		{Text: "Confirm", Data: "cf:1"},
+	})
+	if len(kb.Rows) != 2 {
+		t.Fatalf("rows = %d", len(kb.Rows))
+	}
+	sw, ok := kb.Rows[0].Buttons[0].Type.(*tg.InlineButtonTypeSwitchInline)
+	if !ok || !sw.SamePeer || sw.Query != "Inception" {
+		t.Errorf("first button = %#v", kb.Rows[0].Buttons[0].Type)
+	}
+	if _, ok := kb.Rows[1].Buttons[0].Type.(*tg.InlineButtonTypeCallback); !ok {
+		t.Errorf("second button = %#v", kb.Rows[1].Buttons[0].Type)
+	}
+}

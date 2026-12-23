@@ -32,12 +32,18 @@ func TestBucketMapsReleaseNames(t *testing.T) {
 		name, caption, want string
 	}{
 		{"Film.480p.mkv", "", "480"},
+		{"Film.360p.mkv", "", "480"},
+		{"Film.240p.mkv", "", "480"},
+		{"Film.144p.mkv", "", "480"},
 		{"Film.720p.mkv", "", "720"},
 		{"Film.1080p.mkv", "", "1080"},
 		{"Film.1440p.mkv", "", "2k"},
 		{"Film.2K.mkv", "", "2k"},
 		{"Film.2160p.mkv", "", "4k"},
 		{"Film.mkv", "4K", "4k"},
+		{"Film.5K.mkv", "", "4k"},
+		{"Film.8k.mkv", "", "4k"},
+		{"Film.4320p.mkv", "", "4k"},
 		{"Film.2020.mkv", "", ""},
 		{"Film.1080p.2160p.mkv", "", "1080"},
 	}
@@ -62,6 +68,17 @@ func TestBucketMapsReleaseNames(t *testing.T) {
 	}
 	if BucketOf(1920, 1080) != "1080" || BucketOf(1280, 536) != "720" || BucketOf(2560, 1440) != "2k" || BucketOf(3840, 1600) != "4k" || BucketOf(720, 480) != "480" || BucketOf(1080, 1920) != "1080" || BucketOf(0, 0) != "" {
 		t.Fatal("bucket of pixels")
+	}
+	if BucketOf(640, 360) != "480" || BucketOf(426, 240) != "480" || BucketOf(256, 144) != "480" || BucketOf(7680, 4320) != "4k" || BucketOf(5120, 2880) != "4k" {
+		t.Fatal("small and large pixels")
+	}
+	small, _ := Parse("480")
+	if !small.Allows("A.360p.mkv", "") || !small.AllowsSize("Plain.mkv", "", 640, 360) || small.Allows("A.720p.mkv", "") {
+		t.Fatal("480 keeps smaller sizes")
+	}
+	big, _ := Parse("4k")
+	if !big.Allows("A.8K.mkv", "") || !big.AllowsSize("Plain.mkv", "", 7680, 4320) || big.Allows("A.1080p.mkv", "") {
+		t.Fatal("4k keeps larger sizes")
 	}
 	// The printed size wins over the real frame.
 	if only.AllowsSize("A.720p.mkv", "", 1920, 1080) {

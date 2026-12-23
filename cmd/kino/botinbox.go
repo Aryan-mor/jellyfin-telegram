@@ -13,6 +13,7 @@ import (
 	"github.com/Aryan-mor/kino/internal/newsfeed"
 	"github.com/Aryan-mor/kino/internal/tgpool"
 	"github.com/Aryan-mor/kino/internal/tguser"
+	"github.com/Aryan-mor/kino/internal/tmdb"
 )
 
 // startBotInbox lets people send videos to the bots. The result carries a mark after each added
@@ -53,7 +54,7 @@ func startBotInbox(ctx context.Context, cfg config.Config, envPath string, pool 
 		},
 	}
 	svc := botinbox.New(botinbox.Service{
-		Bot: pool, Titles: titles, Log: log,
+		Bot: pool, Titles: titles, Search: tmdb.New(cfg.TMDBAPIKey), Log: log,
 		Publish: func(ctx context.Context, it botinbox.Item) (media.File, bool, error) {
 			return publisher.Publish(tguser.Prioritise(ctx), it)
 		},
