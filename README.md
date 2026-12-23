@@ -13,7 +13,7 @@
 
 A media server in one small program, with a private Telegram channel as its storage.
 
-Kino speaks the Jellyfin API itself. Type its address into Swiftfin, Findroid, Infuse, Streamyfin or
+Kino speaks the Jellyfin API itself. Type its address into Fladder, Swiftfin, Findroid, Infuse, Streamyfin or
 another Jellyfin app, sign in and press play. No Jellyfin has to be installed. Kino reads the video
 from Telegram through a pool of bots and sends it to the app as it is, with seeking.
 
@@ -34,6 +34,54 @@ with the full video. Feel free to contribute: see [Contributing](#contributing).
 
 The service is one binary for Windows and Linux. It needs no CGO, no FUSE and no database server. A
 desktop app sets it up and changes its settings.
+
+## Screenshots
+
+### Kino desktop app
+
+Manage your library, connection addresses, requests, and Telegram bot pool from one desktop app.
+
+<p align="center">
+  <img src="docs/screenshots/kino-overview.png" alt="Kino desktop app overview showing library stats, bot pool, cache, and player connection addresses" width="100%">
+  <br>
+  <em>Overview — library stats, bot pool health, cache usage, and one-click addresses for Fladder, Swiftfin, Findroid, and Infuse.</em>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/kino-requests.png" alt="Kino requests screen for discovering and requesting movies and series from Telegram" width="100%">
+      <br>
+      <em>Discover &amp; requests — search for films or series and let Kino find and add them from Telegram (also works from Fladder and Streamyfin via the built-in Seerr API).</em>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/kino-bots.png" alt="Kino Telegram bot pool and send-a-video-to-bot intake screen" width="100%">
+      <br>
+      <em>Telegram bot pool — parallel read bots for fast seeking, plus direct video intake by forwarding any video to a bot.</em>
+    </td>
+  </tr>
+</table>
+
+### Playback (Fladder &amp; Jellyfin clients)
+
+Kino speaks the Jellyfin API natively, so you stream your Telegram library straight into **[Fladder](https://github.com/DonutWare/Fladder)**, Swiftfin, Findroid, Infuse, Streamyfin, or any other Jellyfin client — direct play with seeking, subtitles, resume, and next up.
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/DonutWare/Fladder/develop/assets/marketing/screenshots/Tablet/Player.png" alt="Direct video playback in Fladder" width="100%">
+      <br>
+      <em>Direct playback in Fladder — instant seeking, audio tracks, and subtitles streamed directly from Telegram.</em>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/DonutWare/Fladder/develop/assets/marketing/screenshots/Tablet/Dashboard.png" alt="Media library dashboard in Fladder" width="100%">
+      <br>
+      <em>Library browsing in Fladder — posters, recently added, continue watching, and favourites served by Kino.</em>
+    </td>
+  </tr>
+</table>
+
+<sub>Playback and library screenshots courtesy of <a href="https://github.com/DonutWare/Fladder">Fladder</a>.</sub>
 
 ## Quick start (about two minutes)
 
@@ -133,6 +181,7 @@ A new language is a new `<code>.json` file there. The app only offers `en`, `fa`
 
 ## Contents
 
+- [Screenshots](#screenshots)
 - [Features](#features)
 - [Languages](#languages)
 - [What you get](#what-you-get)
@@ -784,3 +833,4 @@ This project is not affiliated with Jellyfin or Telegram.
 
 News channels and inbox bot links open with [telegram-file-resolver](https://github.com/Aryan-mor/telegram-file-resolver),
 which runs inside this program.
+
