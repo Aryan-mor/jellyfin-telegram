@@ -13,9 +13,11 @@ import (
 const (
 	// serverVersion is the Jellyfin release whose API Kino speaks. Apps refuse versions they do
 	// not know, so this is not Kino's own version.
-	serverVersion = "10.10.7"
-	// ProductName is what apps show as the name of this server.
-	ProductName = "Kino"
+	serverVersion = "10.11.11"
+	// ServerName is what apps show as the name of this server.
+	ServerName = "Kino"
+	// productName is how apps recognize a Jellyfin server. The Android TV app refuses every other name.
+	productName = "Jellyfin Server"
 	// maxBitrateTest is the most a client gets when it measures its connection.
 	maxBitrateTest = 10_000_000
 )
@@ -51,7 +53,7 @@ type systemInfo struct {
 
 func (s *Server) publicInfo(r *http.Request) publicInfo {
 	return publicInfo{
-		LocalAddress: front.ClientBase(r), ServerName: ProductName, Version: serverVersion, ProductName: ProductName,
+		LocalAddress: front.ClientBase(r), ServerName: ServerName, Version: serverVersion, ProductName: productName,
 		OperatingSystem: runtime.GOOS, ID: s.id, Startup: true,
 	}
 }

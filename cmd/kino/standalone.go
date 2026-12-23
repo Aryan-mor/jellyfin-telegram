@@ -203,7 +203,7 @@ func (b *builtin) openBackup(cfg config.Config, pool *tgpool.Pool, users *tguser
 
 // answerSearches lets apps on the home network find this server by themselves.
 func (b *builtin) answerSearches(ctx context.Context, listen string, log *slog.Logger) {
-	server := &discovery.Server{ID: b.api.ID(), Name: jfapi.ProductName, Listen: listen, Log: log}
+	server := &discovery.Server{ID: b.api.ID(), Name: jfapi.ServerName, Listen: listen, Log: log}
 	if !server.Reachable() {
 		return
 	}

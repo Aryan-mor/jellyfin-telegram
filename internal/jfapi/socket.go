@@ -17,6 +17,8 @@ const (
 )
 
 type socketMessage struct {
+	// ID is new for every message. The Android TV app closes itself when it is missing.
+	ID   string `json:"MessageId"`
 	Type string `json:"MessageType"`
 	Data any    `json:"Data,omitempty"`
 }
@@ -74,6 +76,7 @@ func pingUntilGone(ctx context.Context, cancel context.CancelFunc, conn *websock
 }
 
 func send(ctx context.Context, conn *websocket.Conn, m socketMessage) error {
+	m.ID = randomHex(16)
 	raw, err := json.Marshal(m)
 	if err != nil {
 		return err

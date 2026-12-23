@@ -472,7 +472,7 @@ stops has to be sent again.
 
 ## The media server
 
-Kino answers the Jellyfin 10.10.7 API at the root of its port. An app connects to it as it would to
+Kino answers the Jellyfin 10.11 API at the root of its port. An app connects to it as it would to
 a Jellyfin.
 
 - **Libraries.** Movies, Shows, and Home once there is a home video.

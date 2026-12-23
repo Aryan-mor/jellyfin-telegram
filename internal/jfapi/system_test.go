@@ -14,7 +14,7 @@ import (
 func TestPublicInfoAndBranding(t *testing.T) {
 	r := newRig(t)
 	want := map[string]any{
-		"Id": r.server.id, "ServerName": "Kino", "ProductName": "Kino", "Version": "10.10.7",
+		"Id": r.server.id, "ServerName": "Kino", "ProductName": "Jellyfin Server", "Version": "10.11.11",
 		"StartupWizardCompleted": true, "LocalAddress": r.http.URL,
 	}
 	for _, path := range []string{
@@ -76,6 +76,7 @@ func TestSocketUpgradesAndKeepsAlive(t *testing.T) {
 	if res.StatusCode != http.StatusSwitchingProtocols {
 		t.Errorf("the upgrade answered %d", res.StatusCode)
 	}
+	seen := map[string]bool{}
 	next := func() (m socketMessage) {
 		t.Helper()
 		_, raw, err := conn.Read(ctx)
@@ -85,6 +86,10 @@ func TestSocketUpgradesAndKeepsAlive(t *testing.T) {
 		if err := json.Unmarshal(raw, &m); err != nil {
 			t.Fatal(err)
 		}
+		if len(m.ID) != 32 || seen[m.ID] {
+			t.Errorf("%s has the message id %q", m.Type, m.ID)
+		}
+		seen[m.ID] = true
 		return m
 	}
 	if m := next(); m.Type != "ForceKeepAlive" || m.Data != float64(keepAliveSeconds) {
