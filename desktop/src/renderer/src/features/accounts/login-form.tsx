@@ -50,12 +50,13 @@ const INPUTS: Record<Step, ComponentProps<"input">> = {
 };
 
 interface LoginFormProps {
-  path: "/panel/accounts/login" | "/setup/auto/login";
+  path: "/panel/accounts/login" | "/panel/share/login" | "/setup/auto/login";
   /** The person's own Telegram app, sent with the phone number. */
   api?: { apiId: string; apiHash: string };
   /** The service can send the code again by text message. */
   canResend?: boolean;
-  onDone: () => void;
+  /** The warning says why a signed-in account cannot use the channel yet. Mostly it is empty. */
+  onDone: (warning: string) => void;
 }
 
 /** Signs in to Telegram: the phone number, the code, and the password when there is one. */
@@ -88,7 +89,7 @@ export const LoginForm = ({ path, api, canResend = false, onDone }: LoginFormPro
         setProblem(answer.warning);
         return;
       }
-      onDone();
+      onDone(answer.warning);
     } catch (error) {
       setProblem(messageOf(error));
     }

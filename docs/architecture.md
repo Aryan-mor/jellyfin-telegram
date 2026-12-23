@@ -30,6 +30,7 @@
 | `internal/botinbox` | The private chat with a bot: a person sends a video and its TMDB id, and it is added ahead of the queue |
 | `desktop/` | The Electron and React app for the setup and the settings |
 | `internal/tguser` | User-account sessions that post a finished download into the channel. Separate from the bot pool |
+| `internal/share` | Lets another Telegram account into the library channel, and moves an installation to it. The old account makes the new bots admins, because Telegram refuses that from a new admin |
 | `internal/autoupload` | Uploads the local files a person chose, one file per session, and reads each back with a bot |
 | `internal/tgsource` | Walks other Telegram channels with a signed-in account and forwards films and series into the library channel server side. Progress and what was copied live in the catalog |
 | `internal/newsfeed` | Watches a separate list of channels that post bot links, asks telegram-file-resolver to open each link, and forwards a video that passes the copy rules |

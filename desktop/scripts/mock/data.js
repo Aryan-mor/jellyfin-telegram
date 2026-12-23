@@ -115,6 +115,36 @@ const trusted = [
   { fingerprint: "9f8e 7d6c 5b4a", manual: true, verified: 12, wrong: 1 },
 ];
 
+const members = [
+  { user_id: 601, name: "Sam Sample", username: "sample_partner", partner: true },
+  { user_id: 602, name: "Robin", partner: false },
+];
+
+const signIn = ({ phone, code, password, cancel, resend }) => {
+  if (cancel) {
+    return { step: "phone" };
+  }
+  if (resend || phone !== undefined) {
+    return { step: "code", note: "The code is in the Telegram app." };
+  }
+  if (code !== undefined) {
+    return { step: "password" };
+  }
+  if (password === undefined) {
+    return { step: "done" };
+  }
+  const id = nextAccount;
+  nextAccount += 1;
+  state.telegram.sessions.push({
+    user_id: id,
+    username: `sample_${id}`,
+    connected: true,
+    admin: true,
+    max_bytes: 2_000_000_000,
+  });
+  return { step: "done" };
+};
+
 /** What `/panel/state` answers. Some requests change it. */
 export const state = {
   paused: false,
@@ -638,30 +668,21 @@ export const changes = {
     }
     return { message: "", restart: false };
   },
-  "/panel/accounts/login": ({ phone, code, password, cancel, resend }) => {
-    if (cancel) {
-      return { step: "phone" };
-    }
-    if (resend || phone !== undefined) {
-      return { step: "code", note: "The code is in the Telegram app." };
-    }
-    if (code !== undefined) {
-      return { step: "password" };
-    }
-    if (password === undefined) {
-      return { step: "done" };
-    }
-    const id = nextAccount;
-    nextAccount += 1;
-    state.telegram.sessions.push({
-      user_id: id,
-      username: `sample_${id}`,
-      connected: true,
-      admin: true,
-      max_bytes: 2_000_000_000,
-    });
-    return { step: "done" };
+  "/panel/accounts/login": signIn,
+  "/panel/share/login": signIn,
+  "/panel/share/invite": () => ({
+    link: "https://t.me/+SampleInvite",
+    channel: "https://t.me/c/1000000001/1",
+  }),
+  "/panel/share/members": () => ({ members }),
+  "/panel/share/admit": ({ user_id }) => {
+    members.find((member) => member.user_id === user_id).partner = true;
+    return { ok: true };
   },
+  "/panel/share/switch": () =>
+    startJob(["Both accounts are in the channel", "Making the bots", "The bots are admins"], () => {
+      state.bots = [4, 5].map((id) => bot(id, `sample_new_bot_${id}`, { connected: false }));
+    }),
   "/panel/accounts/logout": ({ user_id }) => {
     state.telegram.sessions = state.telegram.sessions.filter((item) => item.user_id !== user_id);
     return { ok: true };

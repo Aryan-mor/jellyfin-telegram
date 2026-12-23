@@ -101,6 +101,8 @@ type Options struct {
 	ForumDo func(r *http.Request, action string, body map[string]any) (any, error)
 	// MirrorCreate starts a background job that makes a mirror channel. Nil hides that action.
 	MirrorCreate func(r *http.Request, body map[string]any) (any, error)
+	// ShareDo lets another Telegram account use the library, or moves this installation to one.
+	ShareDo func(r *http.Request, action string, body map[string]any) (any, error)
 	// BotCreate starts a background job. action is "create" or "reuse".
 	BotCreate func(r *http.Request, action string, body map[string]any) (any, error)
 	// OnBotAdded is called after a bot token is manually added so background setup (e.g. /setinline) can run.
@@ -183,6 +185,7 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("GET /panel/activity", p.guard(p.handleActivity))
 	mux.HandleFunc("GET /panel/series", p.guard(p.handleSeries))
 	mux.HandleFunc("POST /panel/forum/{action}", p.guard(p.handleForumAction))
+	mux.HandleFunc("POST /panel/share/{action}", p.guard(p.handleShareAction))
 	mux.HandleFunc("POST /panel/search", p.guard(p.handleSearch))
 	mux.HandleFunc("POST /panel/auto-update", p.guard(p.handleAutoUpdate))
 	mux.HandleFunc("POST /panel/index-quality", p.guard(p.handleIndexQuality))
@@ -461,6 +464,23 @@ func (p *panel) handleForumAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (p *panel) handleShareAction(w http.ResponseWriter, r *http.Request) {
+	if !setup.TrustedClient(r) {
+		writeError(w, http.StatusForbidden, "Share the library from this computer or over Tailscale. The panel is plain HTTP.")
+		return
+	}
+	if p.o.ShareDo == nil {
+		writeError(w, http.StatusNotFound, "sharing the library is not available")
+		return
+	}
+	body := readBody(w, r)
+	if body == nil {
+		return
+	}
+	out, err := p.o.ShareDo(r, r.PathValue("action"), body)
+	writeJob(w, out, err)
 }
 
 func (p *panel) handleAccountLogin(w http.ResponseWriter, r *http.Request) {

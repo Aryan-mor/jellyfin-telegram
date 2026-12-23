@@ -360,7 +360,7 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 	options := front.Options{
 		Gateway: gw,
 		Setup:   wizard.Handler(),
-		Panel: settingsPanel(envPath, cfg.DataDir, wizard, pool, cat, cfg.ChannelID, cfg.GatewayListen, log, seerrTarget != nil, accounts, users, local, personal, sources, news, hub, journal, channelIndex, requests,
+		Panel: settingsPanel(envPath, cfg.DataDir, wizard, pool, cat, cfg.ChannelID, cfg.HomeChannelID, cfg.GatewayListen, log, seerrTarget != nil, accounts, users, local, personal, sources, news, hub, journal, channelIndex, requests,
 			func() []panel.Account {
 				if own != nil {
 					return signInDetails(cfg, own.credentials(), false)
@@ -627,7 +627,7 @@ func startLocal(cfg config.Config, envPath string, cat *catalog.Catalog, pool *t
 	return svc
 }
 
-func settingsPanel(envPath, dataDir string, wizard *setup.Wizard, pool *tgpool.Pool, cat *catalog.Catalog, channel int64, listen string, log *slog.Logger, seerr bool, ctl *accountControl, users *tguser.Manager, local *localmedia.Service, personal *home.Service, sources *tgsource.Service, news *newsfeed.Service, hub *groupHub, journal *actlog.Store, channels *chanindex.Client, requests setup.Mounter, accounts func() []panel.Account) http.Handler {
+func settingsPanel(envPath, dataDir string, wizard *setup.Wizard, pool *tgpool.Pool, cat *catalog.Catalog, channel, homeChannel int64, listen string, log *slog.Logger, seerr bool, ctl *accountControl, users *tguser.Manager, local *localmedia.Service, personal *home.Service, sources *tgsource.Service, news *newsfeed.Service, hub *groupHub, journal *actlog.Store, channels *chanindex.Client, requests setup.Mounter, accounts func() []panel.Account) http.Handler {
 	jobs := &panelJobs{}
 	opened := time.Now()
 	return panel.New(panel.Options{
@@ -654,6 +654,7 @@ func settingsPanel(envPath, dataDir string, wizard *setup.Wizard, pool *tgpool.P
 		MirrorDo:     mirrorsDo(cat, pool, users, channel),
 		MirrorCreate: jobs.mirrorCreate(cat, pool, users, envPath, channel),
 		BotCreate:    jobs.botCreate(users, envPath, channel),
+		ShareDo:      newLibraryShare(users, ctl, jobs, cat, news, channel, homeChannel, envPath).do,
 		OnBotAdded: func(usernames []string) {
 			if users == nil {
 				return

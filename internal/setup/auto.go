@@ -31,6 +31,8 @@ type AutoFound struct {
 	Tokens    []string
 	Bots      []string
 	Skipped   []string
+	// Waiting are bots the owner of the channel must still make admins.
+	Waiting []string
 	// Owned is set when the account already has 20 bots and the person has to pick from them.
 	Owned []OwnedBot
 }
@@ -140,10 +142,11 @@ type foundView struct {
 	Title     string   `json:"title"`
 	Bots      []string `json:"bots"`
 	Skipped   []string `json:"skipped,omitempty"`
+	Waiting   []string `json:"waiting,omitempty"`
 }
 
 func viewOf(f AutoFound) foundView {
-	return foundView{ChannelID: f.ChannelID, Title: f.Title, Bots: append([]string{}, f.Bots...), Skipped: f.Skipped}
+	return foundView{ChannelID: f.ChannelID, Title: f.Title, Bots: append([]string{}, f.Bots...), Skipped: f.Skipped, Waiting: f.Waiting}
 }
 
 func (w *Wizard) autoRoutes(mux *http.ServeMux) {

@@ -46,6 +46,8 @@ type pendingLogin struct {
 	again    func(context.Context) (*tg.AuthSentCode, error)
 	// warning is written before done is sent, so the reader of done sees it.
 	warning string
+	// welcome is nil when nobody lets the account in.
+	welcome Welcome
 	// note and hash are written before step is sent.
 	note string
 	hash string
@@ -174,17 +176,29 @@ func (m *Manager) rootCtx() context.Context {
 	return context.Background()
 }
 
+// Welcome lets the account that is signing in into the library channel. It runs on the new login,
+// before its access to the channel is checked.
+type Welcome func(ctx context.Context, api *tg.Client, userID int64) error
+
 // BeginLogin sends a code to phone. The panel then calls SubmitCode.
 func (m *Manager) BeginLogin(ctx context.Context, phone string) (LoginResult, error) {
+	if m.SignedIn() {
+		return LoginResult{Step: StepDone}, nil
+	}
+	return m.beginLogin(ctx, phone, nil)
+}
+
+// BeginGuestLogin signs in one more account, next to the ones that are connected.
+func (m *Manager) BeginGuestLogin(ctx context.Context, phone string, welcome Welcome) (LoginResult, error) {
+	return m.beginLogin(ctx, phone, welcome)
+}
+
+func (m *Manager) beginLogin(ctx context.Context, phone string, welcome Welcome) (LoginResult, error) {
 	phone = strings.TrimSpace(phone)
 	if phone == "" {
 		return LoginResult{}, errors.New("a phone number is required")
 	}
 	m.mu.Lock()
-	if m.signedInLocked() {
-		m.mu.Unlock()
-		return LoginResult{Step: StepDone}, nil
-	}
 	if m.pending != nil {
 		m.mu.Unlock()
 		return LoginResult{}, errors.New("a sign-in is already in progress")
@@ -197,7 +211,7 @@ func (m *Manager) BeginLogin(ctx context.Context, phone string) (LoginResult, er
 	p := &pendingLogin{
 		phone: phone, code: make(chan string, 1), password: make(chan string, 1),
 		step: make(chan LoginStep, 1), resend: make(chan struct{}, 1),
-		done: make(chan error, 1), cancel: cancel, log: m.log,
+		done: make(chan error, 1), cancel: cancel, log: m.log, welcome: welcome,
 	}
 	m.pending = p
 	m.mu.Unlock()
@@ -324,10 +338,16 @@ func (m *Manager) runLogin(ctx context.Context, store *fileStore, p *pendingLogi
 		if err != nil {
 			return err
 		}
+		if p.welcome != nil {
+			if err := p.welcome(ctx, api, self.ID); err != nil {
+				p.warning = err.Error()
+			}
+		}
 		finalPath := filepath.Join(m.dir, strconv.FormatInt(self.ID, 10)+".json")
 		if m.hasUser(self.ID) || exists(finalPath) {
 			// The new login is a duplicate. Drop it and keep the session that is already running.
 			_, _ = api.AuthLogOut(ctx)
+			m.wake(self.ID)
 			return errAlreadySignedIn
 		}
 		// An account without access to the channel stays signed in. The session is kept with the
@@ -340,7 +360,7 @@ func (m *Manager) runLogin(ctx context.Context, store *fileStore, p *pendingLogi
 		// the service starts and reads this session again.
 		if m.channelID != 0 {
 			if reason := m.channelCheck(ctx, api, &meta); reason != "" {
-				p.warning = reason
+				p.warning = firstNonEmpty(p.warning, reason)
 				meta.Error = reason
 			}
 		}
@@ -369,6 +389,20 @@ func (m *Manager) runLogin(ctx context.Context, store *fileStore, p *pendingLogi
 	m.didMeta(rec.Meta, "sign in", "", nil)
 	m.start(m.rootCtx(), store, rec.Meta)
 	p.done <- nil
+}
+
+// wake connects a saved account now instead of at its next try.
+func (m *Manager) wake(id int64) {
+	lv, _, err := m.get(id)
+	if err != nil || lv.connected.Load() {
+		return
+	}
+	rec, err := lv.store.read()
+	if err != nil {
+		m.log.Warn("cannot read user session", "user", id, "err", err)
+		return
+	}
+	m.start(m.rootCtx(), lv.store, rec.Meta)
 }
 
 // channelCheck fills in the account's access to the channel. It returns why the account cannot

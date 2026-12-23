@@ -10,17 +10,22 @@ import (
 
 // Run runs fn on a connected session, whether or not it can post in a channel. Setup uses it before
 // a channel exists. A running service uses the narrower calls, which need a healthy admin.
+// WithUser picks the account when several are signed in.
 func (m *Manager) Run(ctx context.Context, fn func(context.Context, *tg.Client) (any, error)) (any, error) {
+	want := UserOf(ctx)
 	m.mu.Lock()
 	var lv *live
-	for _, s := range m.sessions {
-		if s.connected.Load() {
+	for id, s := range m.sessions {
+		if s.connected.Load() && (want == 0 || id == want) {
 			lv = s
 			break
 		}
 	}
 	m.mu.Unlock()
 	if lv == nil {
+		if want != 0 {
+			return nil, errors.New("that account is not connected")
+		}
 		return nil, errors.New("no account is signed in")
 	}
 	return m.call(ctx, lv, fn)

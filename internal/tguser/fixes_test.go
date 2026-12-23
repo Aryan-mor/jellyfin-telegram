@@ -248,3 +248,38 @@ func TestConnectRemovesTheLeftoverOfAnInterruptedSignIn(t *testing.T) {
 		t.Fatal("the unfinished sign-in file is still there")
 	}
 }
+
+func TestAnotherAccountCanSignInNextToTheFirst(t *testing.T) {
+	m := &Manager{sessions: map[int64]*live{}}
+	lv := &live{}
+	lv.connected.Store(true)
+	m.sessions[1] = lv
+	m.pending = &pendingLogin{}
+	// The pending sign-in is in the way, which shows that the connected account is not.
+	if got, err := m.BeginGuestLogin(context.Background(), "+1", nil); err == nil {
+		t.Fatalf("the sign-in ended with %+v", got)
+	}
+}
+
+func TestRunUsesTheAccountItIsAskedFor(t *testing.T) {
+	m := &Manager{sessions: map[int64]*live{}}
+	for id := int64(1); id <= 5; id++ {
+		lv := &live{ops: make(chan call, 1)}
+		lv.connected.Store(true)
+		m.sessions[id] = lv
+		go func() {
+			for op := range lv.ops {
+				op.resp <- result{val: id}
+			}
+		}()
+	}
+	for id := int64(1); id <= 5; id++ {
+		got, err := m.Run(WithUser(context.Background(), id), nil)
+		if err != nil || got != id {
+			t.Fatalf("asked for %d, got %v %v", id, got, err)
+		}
+	}
+	if _, err := m.Run(WithUser(context.Background(), 9), nil); err == nil {
+		t.Fatal("an account that is not signed in was replaced by another")
+	}
+}

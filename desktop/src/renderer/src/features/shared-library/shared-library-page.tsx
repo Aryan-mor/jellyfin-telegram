@@ -1,5 +1,6 @@
 import { RefreshCw } from "lucide-react";
 import { CopyField } from "@/components/copy-field";
+import { Disclosure } from "@/components/disclosure";
 import { Notice } from "@/components/notice";
 import { Page, Row, Section } from "@/components/page";
 import type { Tone } from "@/components/status-badge";
@@ -9,6 +10,8 @@ import type { SharedLibrary } from "@/features/service/schema";
 import { useService } from "@/features/service/use-service";
 import { useAction } from "@/hooks/use-action";
 import { t } from "@/lib/i18n";
+import { ShareAccess } from "./share-access";
+import { SwitchAccount } from "./switch-account";
 import { TrustedKeys } from "./trusted-keys";
 import { useSharedLibraryAction } from "./use-shared-library-action";
 
@@ -111,6 +114,10 @@ export const SharedLibraryPage = () => {
       <Status shared={shared} />
       <Switches shared={shared} />
       <TrustedKeys keys={shared.trusted.filter(({ own }) => !own)} />
+      <Disclosure title={t("Advanced: use the library with another Telegram account")}>
+        <SwitchAccount />
+        <ShareAccess />
+      </Disclosure>
     </Page>
   );
 };

@@ -426,7 +426,7 @@ service.
 | Requests | Search for a film or series, request it, and follow the search |
 | Channel | Change the library channel |
 | Mirrors | Create a channel, or add one you already have, and choose what is copied there |
-| Shared library | Share the library with another group |
+| Shared library | Share the library with another group. Under **Advanced**, [use it with another Telegram account](#another-telegram-account) |
 | Home videos | Send videos from a folder on this computer |
 | Subtitles | Choose subtitle languages, in the order you want them |
 | Users | Sign in a TV or phone with its Quick Connect code, add people, change a password, delete a user |
@@ -446,6 +446,30 @@ service.
 Local files stays hidden until that feature is on. Sources and Upload pace stay hidden
 until a Telegram account is signed in. Creating a mirror or a bot, and making a mirror public
 or private, only work from this computer or over Tailscale.
+
+### Another Telegram account
+
+Both ways are under **Shared library**, **Advanced**. The account that owns the channel has to be signed in,
+because only it can let others in. It stays the owner.
+
+**Move this Kino to another account.** The channel, the library, the users and the watched state stay, and only
+the bots are made again.
+
+1. Do not sign out. Press **Sign in the other account**. It joins the channel and becomes an admin by itself.
+2. Press **Switch to this account**. Kino makes the new bots, and the old account adds them to the channel and
+   the mirrors. If this fails, the old bots stay in use and you can press it again.
+3. Restart, then sign out the old account under **Accounts**.
+
+The new account is not added to the Home videos channel, because that one is personal. Its bots are, so the
+videos still play. The old bots stay admins of the channel. Moving back uses them again.
+
+**Let someone else run their own Kino on this channel.** Send them the invite link. When they have joined, press
+**Give access**. In the setup of their Kino they choose **I already have a channel** and paste the channel
+address shown under the link. Telegram does not let a new admin add bots at once, so their setup may show a list
+of bots that wait. Type those under **Add the bots their setup made** before they go on.
+
+Someone with access can change and delete files in the channel. To let a person only watch, add them under
+**Users** instead.
 
 ## Sending a video to a bot
 

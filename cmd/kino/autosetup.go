@@ -227,7 +227,7 @@ func (a *autoSetup) runner() (*tgsetup.Runner, error) {
 }
 
 func foundOf(f tgsetup.Found) setup.AutoFound {
-	out := setup.AutoFound{ChannelID: f.ChannelID, Title: f.Title, Tokens: f.Tokens, Bots: f.Bots, Skipped: f.Skipped}
+	out := setup.AutoFound{ChannelID: f.ChannelID, Title: f.Title, Tokens: f.Tokens, Bots: f.Bots, Skipped: f.Skipped, Waiting: f.Waiting}
 	for _, b := range f.Owned {
 		out.Owned = append(out.Owned, setup.OwnedBot{Username: b.Username, Name: b.Name})
 	}

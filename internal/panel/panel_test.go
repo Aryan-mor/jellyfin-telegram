@@ -772,3 +772,24 @@ func TestTheRequestQueueIsBehindTheCode(t *testing.T) {
 		}
 	}
 }
+
+func TestSharingNeedsThisComputer(t *testing.T) {
+	var got string
+	h := New(Options{Code: "secret", ShareDo: func(_ *http.Request, action string, _ map[string]any) (any, error) {
+		got = action
+		return nil, nil
+	}})
+	call := func(addr string) int {
+		req := httptest.NewRequest(http.MethodPost, "/panel/share/invite?code=secret", strings.NewReader(`{}`))
+		req.RemoteAddr = addr
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := call("192.168.1.9:1"); code != http.StatusForbidden || got != "" {
+		t.Fatalf("from the LAN: %d, action %q", code, got)
+	}
+	if code := call("127.0.0.1:9"); code != http.StatusOK || got != "invite" {
+		t.Fatalf("from here: %d, action %q", code, got)
+	}
+}

@@ -152,6 +152,7 @@ func (j *panelJobs) botCreate(users *tguser.Manager, envPath string, main int64)
 				found, err := runner.Create(ctx, tgsetup.CreateOptions{
 					Title: "Jellyfin library", Channel: strconv.FormatInt(main, 10), Bots: count,
 				}, func(text, state string) { progress(text, state) })
+				err = errors.Join(err, found.WaitingError())
 				// A bot made before a later step failed is still a working bot of this account.
 				// Its token is saved either way, so a failure never leaves a bot nobody can use.
 				if len(found.Tokens) > 0 {

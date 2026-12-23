@@ -110,8 +110,14 @@ func WithUser(ctx context.Context, id int64) context.Context {
 	return context.WithValue(ctx, userKey{}, id)
 }
 
-func (m *Manager) pick(ctx context.Context) (*live, error) {
+// UserOf is the account WithUser asked for, or zero.
+func UserOf(ctx context.Context) int64 {
 	id, _ := ctx.Value(userKey{}).(int64)
+	return id
+}
+
+func (m *Manager) pick(ctx context.Context) (*live, error) {
+	id := UserOf(ctx)
 	if id == 0 {
 		return m.idle()
 	}

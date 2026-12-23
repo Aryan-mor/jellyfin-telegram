@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 
 	"github.com/Aryan-mor/kino/internal/tguser"
 )
@@ -28,6 +29,9 @@ type Found struct {
 	Bots []string
 	// Skipped are bot admins of the channel that this account does not own.
 	Skipped []string
+	// Waiting are bots in Bots that the owner of the channel must make admins. Telegram does not let
+	// an account that just became an admin add others.
+	Waiting []string
 	// Owned is set when no new bot can be made because the account already has 20.
 	// The caller shows them and asks which ones to reuse.
 	Owned []OwnedBot
@@ -36,6 +40,8 @@ type Found struct {
 // Runner does the automatic setup steps on one account.
 type Runner struct {
 	S Session
+	// Promoter makes the bots admins. Nil leaves that to S.
+	Promoter Session
 	// Pause is how long to wait between two new bots, so BotFather is not hurried.
 	Pause time.Duration
 }
@@ -190,19 +196,53 @@ func (r *Runner) Create(ctx context.Context, o CreateOptions, progress Step) (Fo
 		// The token is kept before the admin step, so a failure there loses nothing.
 		found.Tokens = append(found.Tokens, bot.Token)
 		found.Bots = append(found.Bots, bot.Username)
-		if _, err := r.S.Run(ctx, func(ctx context.Context, api *tg.Client) (any, error) {
-			u, err := ResolveBot(ctx, api, bot.Username)
-			if err != nil {
-				return nil, err
-			}
-			return nil, PromoteBot(ctx, api, ch.ID, hash, u)
-		}); err != nil {
+		if err := r.promote(ctx, ch, bot.Username); err != nil {
 			progress(admin, "bad")
+			if r.Promoter == nil && IsTooNewAdmin(err) {
+				found.Waiting = append(found.Waiting, bot.Username)
+				continue
+			}
 			return found, err
 		}
 		progress(fmt.Sprintf("@%s is an admin", bot.Username), "ok")
 	}
 	return found, nil
+}
+
+// IsTooNewAdmin reports that the account became an admin too recently to add others.
+func IsTooNewAdmin(err error) bool { return tgerr.Is(err, "FRESH_CHANGE_ADMINS_FORBIDDEN") }
+
+// WaitingError names the bots that are not admins yet, or is nil when all of them are.
+func (f Found) WaitingError() error {
+	if len(f.Waiting) == 0 {
+		return nil
+	}
+	return fmt.Errorf("Telegram does not let this account add admins yet. Ask the owner of the channel to add these bots: @%s", strings.Join(f.Waiting, " @"))
+}
+
+// promote makes a bot an admin of the channel. The access hash of ch belongs to S, so a Promoter
+// looks the channel up itself.
+func (r *Runner) promote(ctx context.Context, ch Created, username string) error {
+	session := r.S
+	if r.Promoter != nil {
+		session = r.Promoter
+	}
+	_, err := session.Run(ctx, func(ctx context.Context, api *tg.Client) (any, error) {
+		hash := ch.AccessHash
+		if r.Promoter != nil {
+			own, err := tguser.ResolveChannelInput(ctx, api, strconv.FormatInt(ch.ID, 10))
+			if err != nil {
+				return nil, err
+			}
+			hash = own.AccessHash
+		}
+		bot, err := ResolveBot(ctx, api, username)
+		if err != nil {
+			return nil, err
+		}
+		return nil, PromoteBot(ctx, api, ch.ID, hash, bot)
+	})
+	return err
 }
 
 // NewBotFor makes one bot and makes it an admin of every channel. The token is returned even when a
@@ -228,13 +268,7 @@ func (r *Runner) NewBotFor(ctx context.Context, channels []Created, progress Ste
 			admin = fmt.Sprintf("Making @%s an admin", bot.Username)
 		}
 		progress(admin, "wait")
-		if _, err := r.S.Run(ctx, func(ctx context.Context, api *tg.Client) (any, error) {
-			u, err := ResolveBot(ctx, api, bot.Username)
-			if err != nil {
-				return nil, err
-			}
-			return nil, PromoteBot(ctx, api, ch.ID, ch.AccessHash, u)
-		}); err != nil {
+		if err := r.promote(ctx, ch, bot.Username); err != nil {
 			progress(admin, "bad")
 			return bot, err
 		}
@@ -321,13 +355,7 @@ func (r *Runner) Reuse(ctx context.Context, o ReuseOptions, progress Step) (Foun
 		found.Bots = append(found.Bots, bot.Username)
 		admin := fmt.Sprintf("Making @%s an admin", bot.Username)
 		progress(admin, "wait")
-		if _, err := r.S.Run(ctx, func(ctx context.Context, api *tg.Client) (any, error) {
-			u, err := ResolveBot(ctx, api, bot.Username)
-			if err != nil {
-				return nil, err
-			}
-			return nil, PromoteBot(ctx, api, ch.ID, ch.AccessHash, u)
-		}); err != nil {
+		if err := r.promote(ctx, Created{ID: ch.ID, AccessHash: ch.AccessHash, Title: ch.Title}, bot.Username); err != nil {
 			progress(admin, "bad")
 			return found, err
 		}

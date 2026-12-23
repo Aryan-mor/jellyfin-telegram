@@ -2,7 +2,12 @@ import { z } from "zod";
 import { jobSchema } from "@/features/service/schema";
 import { flag, list, number, text } from "@/lib/service-schema";
 
-export const foundSchema = z.object({ title: text, bots: list(z.string()) });
+export const foundSchema = z.object({
+  title: text,
+  bots: list(z.string()),
+  /** Bots the owner of the channel must still make admins. */
+  waiting: list(z.string()),
+});
 
 export const infoSchema = z.object({
   available: flag,
