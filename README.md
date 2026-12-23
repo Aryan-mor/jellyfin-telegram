@@ -147,7 +147,8 @@ free [TMDB key](https://www.themoviedb.org/settings/api) into `.env` as `TMDB_AP
 **Updates.** A release is published when someone runs `pnpm release:stable` or
 `pnpm release:nightly`. Stable versions are `1.0.N`. Nightly versions are `1.0.(N+1)-nightly.K`
 (a prerelease of the next stable, so they sort above `1.0.N`) and do not move the stable download. The app tells you about
-a newer build on the same channel and can install the service part itself. To update both the service and
+a newer build on the same channel and can install the service part itself. **Check now** on the
+*Connection* page looks right away. To update both the service and
 the app, run the same install command again: your settings and library are kept.
 
 **Something went wrong?** See [Troubleshooting](docs/TROUBLESHOOTING.md): every common error

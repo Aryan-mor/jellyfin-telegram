@@ -13,6 +13,7 @@ import { useAction } from "@/hooks/use-action";
 import { t } from "@/lib/i18n";
 import { write } from "@/lib/service";
 import { SignInDetails } from "./sign-in-details";
+import { UpdateCheck } from "./update-check";
 
 const ServiceCard = () => {
   const connection = useConnection().data;
@@ -48,7 +49,7 @@ const ServiceCard = () => {
   );
 };
 
-const AutoUpdateCard = () => {
+const UpdatesCard = () => {
   const { autoUpdate } = useService();
   const refresh = useRefreshState();
   const { busy, start } = useAction<"save">();
@@ -70,6 +71,7 @@ const AutoUpdateCard = () => {
           }}
         />
       </Row>
+      <UpdateCheck />
     </Section>
   );
 };
@@ -80,7 +82,7 @@ export const ConnectionPage = () => (
     text={t("Which service this app works with, and the account for your players.")}
   >
     <ServiceCard />
-    <AutoUpdateCard />
+    <UpdatesCard />
     <SignInDetails logins={useService().accounts} />
   </Page>
 );

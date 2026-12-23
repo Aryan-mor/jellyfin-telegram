@@ -25,7 +25,8 @@ var Channel = "stable"
 // Repo is the GitHub repository whose releases are checked.
 const Repo = "Aryan-mor/kino"
 
-// Info is what the panel shows.
+// Info is what the panel shows. Latest is empty when the lookup failed, and the desktop app tells
+// that apart from "no update" by it.
 type Info struct {
 	Current   string `json:"current"`
 	Channel   string `json:"channel,omitempty"`

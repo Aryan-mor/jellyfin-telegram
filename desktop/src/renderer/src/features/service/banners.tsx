@@ -1,4 +1,4 @@
-import { RELEASES } from "@shared/release";
+import { isUnreleased, RELEASES } from "@shared/release";
 import { Notice } from "@/components/notice";
 import { Button } from "@/components/ui/button";
 import { WebLink } from "@/components/web-link";
@@ -13,8 +13,6 @@ import { useUpdate } from "./queries";
 import { useInstallUpdate, useRestart } from "./restart";
 import type { ServiceState } from "./schema";
 import { useSyncLocalService } from "./sync-service";
-
-const UNRELEASED = ["0.0.0", "dev", ""];
 
 const PausedBanner = () => {
   const { busy, setPaused } = useAutomation();
@@ -118,11 +116,7 @@ const AppVersionBanner = ({ serviceVersion }: { serviceVersion: string }) => {
       </Notice>
     );
   }
-  if (
-    UNRELEASED.includes(appVersion) ||
-    UNRELEASED.includes(serviceVersion) ||
-    appVersion === serviceVersion
-  ) {
+  if (isUnreleased(appVersion) || isUnreleased(serviceVersion) || appVersion === serviceVersion) {
     return null;
   }
   return (

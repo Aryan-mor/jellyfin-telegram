@@ -79,7 +79,7 @@ const wireEvents = () => {
 export const getUpdateState = (): UpdateState => state;
 
 /** Looks for a newer desktop release. Unpackaged and failed checks stay quiet. */
-export const checkForUpdates = async (): Promise<UpdateState> => {
+const lookForUpdate = async (): Promise<UpdateState> => {
   if (!canCheck()) {
     setState(idle(false));
     return state;
@@ -92,6 +92,16 @@ export const checkForUpdates = async (): Promise<UpdateState> => {
   }
   return state;
 };
+
+const isInstalling = () =>
+  state.supported && ["available", "progress", "downloaded"].includes(state.status);
+
+/**
+ * The check a person asks for. An update that is already on its way stays as it is, because a failed
+ * check would take its install button away.
+ */
+export const checkForUpdates = (): Promise<UpdateState> =>
+  isInstalling() ? Promise.resolve(state) : lookForUpdate();
 
 /** Quits and installs a downloaded update, when this platform can do that. */
 export const installUpdate = (): void => {
@@ -120,10 +130,10 @@ export const startUpdater = () => {
   wireEvents();
   state = idle(canInstall());
   startTimer = setTimeout(() => {
-    void checkForUpdates();
+    void lookForUpdate();
   }, START_DELAY_MS);
   timer = setInterval(() => {
-    void checkForUpdates();
+    void lookForUpdate();
   }, CHECK_EVERY_MS);
 };
 

@@ -4,6 +4,9 @@ const FROM_SOURCE = "0.0.0";
 
 const UNRELEASED = ["0.0.0", "dev", ""];
 
+/** True for a build from source, which no release can be compared with. */
+export const isUnreleased = (version: string) => UNRELEASED.includes(version);
+
 const isNightly = (version: string) => version.includes("-nightly.");
 
 interface ParsedVersion {
@@ -61,8 +64,8 @@ export const newerVersion = (a: string, b: string) => {
 
 /** True when both versions are real releases and the app is ahead of the service. */
 export const appNewerThanService = (appVersion: string, serviceVersion: string) =>
-  !UNRELEASED.includes(appVersion) &&
-  !UNRELEASED.includes(serviceVersion) &&
+  !isUnreleased(appVersion) &&
+  !isUnreleased(serviceVersion) &&
   newerVersion(appVersion, serviceVersion);
 
 /** Keeps a nightly app from installing a stable service. */

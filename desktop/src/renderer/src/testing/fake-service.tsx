@@ -9,7 +9,10 @@ type Answer = (body: unknown) => { status?: number; body: unknown };
 const notUsed = () => Promise.reject(new Error("This test does not expect it."));
 
 /** Puts a made-up service behind the window, and remembers what was asked of it. */
-export const fakeService = (answers: Record<string, Answer>) => {
+export const fakeService = (
+  answers: Record<string, Answer>,
+  overrides: Partial<DesktopApi> = {},
+) => {
   const asked: ServiceRequest[] = [];
   const desktop: DesktopApi = {
     connection: () =>
@@ -34,6 +37,7 @@ export const fakeService = (answers: Record<string, Answer>) => {
     installUpdate: () => Promise.resolve(),
     setTheme: () => Promise.resolve(),
     onUpdateState: () => () => undefined,
+    ...overrides,
   };
   vi.stubGlobal("desktop", desktop);
   return {
@@ -45,5 +49,7 @@ export const fakeService = (answers: Record<string, Answer>) => {
 };
 
 export const renderWithQueries = (screen: ReactElement) => {
-  render(<QueryClientProvider client={new QueryClient()}>{screen}</QueryClientProvider>);
+  // The app does not repeat a failed read either.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}>{screen}</QueryClientProvider>);
 };

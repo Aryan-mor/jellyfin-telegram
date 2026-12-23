@@ -171,4 +171,24 @@ describe("updater", () => {
     expect(state).toMatchObject({ status: "error", error: "no network" });
     updater.stopUpdater();
   });
+
+  it("keeps a downloaded update when a person checks again", async () => {
+    const updater = await load();
+    updater.startUpdater();
+    fake.emit("update-downloaded", { version: "1.0.50" });
+    const state = await updater.checkForUpdates();
+    expect(state).toMatchObject({ status: "downloaded", version: "1.0.50" });
+    expect(fake.checkForUpdates).not.toHaveBeenCalled();
+    updater.stopUpdater();
+  });
+
+  it("checks again on macOS, where a found update is not on its way", async () => {
+    setPlatform("darwin");
+    const updater = await load();
+    updater.startUpdater();
+    fake.emit("update-available", { version: "1.0.50" });
+    await updater.checkForUpdates();
+    expect(fake.checkForUpdates).toHaveBeenCalledTimes(1);
+    updater.stopUpdater();
+  });
 });
