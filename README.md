@@ -829,10 +829,17 @@ From the project folder:
 |---|---|
 | `pnpm run setup` | Installs the packages of the app once |
 | `pnpm desktop:mock` | Opens the app against made-up data. No service or Telegram account is touched |
-| `pnpm desktop:dev` | Opens the app against the service on this computer |
+| `pnpm dev` | Windows: builds and starts the dev service, then opens the app with a green icon (`pnpm dev:shortcut` puts it on the desktop) |
+| `pnpm desktop:dev` | Opens only the app, against the dev service |
 | `pnpm desktop:package` | Builds the installer for this system into `desktop/dist` |
-| `pnpm run restart` | Builds the service, stops the running one and starts the new one hidden. Its log is `data/kino.log` |
+| `pnpm run restart` | Windows: builds the dev service, stops the running one and starts the new one hidden. Its log is `.dev/data/kino.log`. `pnpm dev:stop` only stops it |
 | `pnpm run check` | Checks and tests the app, then runs `go vet` and `go test` |
+
+The dev service is separate from an installed Kino, so both can run at once. It lives in `.dev`, listens on
+`127.0.0.1:8100` and has its own settings, library and Telegram sign-in. Use another Telegram account there:
+two copies with the same bots and channel disturb each other. To reach it from a phone or TV, set
+`GATEWAY_LISTEN=0.0.0.0:8100` in `.dev/.env`. On Linux and macOS, start a service yourself and name it in
+`KINO_SERVICE_URL`.
 
 See [docs/architecture.md](docs/architecture.md) for the design and the measured Jellyfin
 behaviour.

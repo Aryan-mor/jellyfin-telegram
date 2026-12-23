@@ -13,6 +13,9 @@ panel.code
 # Generated library
 /library/
 
+# The dev copy of the service, with its own settings and sessions
+/.dev/
+
 # Build output
 /kino
 /kino.exe

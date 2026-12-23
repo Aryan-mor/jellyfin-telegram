@@ -5,7 +5,7 @@ import { connect, connectLocal, connectRemote, request, restore, serviceAddress 
 
 const saved = vi.hoisted(() => ({ load: vi.fn(), save: vi.fn(), forget: vi.fn() }));
 
-vi.mock("electron", () => ({ app: { getPath: () => "/nowhere" } }));
+vi.mock("electron", () => ({ app: { getPath: () => "/nowhere", isPackaged: true } }));
 vi.mock("./saved-server", () => ({
   loadServer: saved.load,
   saveServer: saved.save,

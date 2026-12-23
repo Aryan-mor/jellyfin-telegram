@@ -4,23 +4,30 @@ import fs from "node:fs";
 import path from "node:path";
 
 const DEFAULT_PORT = "8099";
+// The dev copy never falls back to the port of the installed service.
+const DEV_PORT = "8100";
 
-/** Where the install scripts put the service. */
-export const installFolder = () =>
+const installedFolder = () =>
   process.platform === "win32"
     ? path.join(process.env.LOCALAPPDATA ?? app.getPath("home"), "kino")
     : (process.env.JFTG_DIR ?? path.join(app.getPath("home"), "kino"));
 
+/** Where the service is. An unpackaged app uses the dev copy that restart.ps1 makes in .dev. */
+export const installFolder = () =>
+  app.isPackaged ? installedFolder() : path.join(app.getAppPath(), "..", ".dev");
+
 /** The service program. */
-export const serviceProgram = () =>
-  path.join(installFolder(), process.platform === "win32" ? "kino.exe" : "kino");
+export const serviceProgram = () => {
+  const name = app.isPackaged ? "kino" : "kino-dev";
+  return path.join(installFolder(), process.platform === "win32" ? `${name}.exe` : name);
+};
 
 export const isInstalled = () => fs.existsSync(serviceProgram());
 
 /** The port in a settings file, from a line such as GATEWAY_LISTEN=0.0.0.0:8099. */
 export const portFrom = (settings: string) =>
   /^\s*GATEWAY_LISTEN\s*=\s*["']?[^\r\n"']*:(\d{1,5})["']?\s*$/m.exec(settings)?.[1] ??
-  DEFAULT_PORT;
+  (app.isPackaged ? DEFAULT_PORT : DEV_PORT);
 
 const readSettings = () => {
   try {

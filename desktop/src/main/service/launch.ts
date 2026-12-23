@@ -25,6 +25,9 @@ export const startService = async () => {
 
 /** Installs or updates the service. On Windows it runs the install script in a visible window. */
 export const installService = async () => {
+  if (!app.isPackaged) {
+    throw new Error("This is the dev app. Build its service with: pnpm run restart");
+  }
   if (process.platform !== "win32") {
     await shell.openExternal(RELEASES);
     return;

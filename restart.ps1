@@ -1,16 +1,43 @@
-# Stop the running server and start it again from this folder.
+# Stop the dev service and start it again. It lives in .dev, with its own settings, data and port,
+# so the installed Kino (%LOCALAPPDATA%\kino, port 8099) keeps running and stays as it is.
 # Double-click restart.cmd, or:  powershell -File .\restart.ps1
 # Add -Build to compile first:   powershell -File .\restart.ps1 -Build
+# Add -Stop to only stop it:     powershell -File .\restart.ps1 -Stop
 
-param([switch]$Build)
+param([switch]$Build, [switch]$Stop)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
 
-$exe = Join-Path $root 'bin\kino.exe'
-if (-not (Test-Path $exe)) {
-    $exe = Join-Path $root 'kino.exe'
+$dir = Join-Path $root '.dev'
+# Not kino.exe: the installer and the updater of the installed Kino stop every process with that name.
+$exe = Join-Path $dir 'kino-dev.exe'
+$settingsFile = Join-Path $dir '.env'
+
+function Get-DevServer {
+    Get-Process -Name 'kino-dev' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
+}
+
+function Stop-DevServer {
+    foreach ($server in Get-DevServer) {
+        Write-Host "stopping $($server.Id)"
+        Stop-Process -InputObject $server -Force
+        if (-not $server.WaitForExit(20000)) {
+            throw "kino-dev ($($server.Id)) is still running. Close it, then run this again."
+        }
+    }
+}
+
+if ($Stop) {
+    Stop-DevServer
+    return
+}
+
+New-Item -ItemType Directory -Force $dir | Out-Null
+if (-not (Test-Path $settingsFile)) {
+    # Loopback only, so TVs and phones keep finding the installed Kino. Use 0.0.0.0:8100 to test with them.
+    Set-Content -Path $settingsFile -Encoding ascii -Value 'GATEWAY_LISTEN=127.0.0.1:8100', 'KINO_AUTOSTART=false'
 }
 
 if ($Build -or -not (Test-Path $exe)) {
@@ -37,35 +64,12 @@ if ($Build -or -not (Test-Path $exe)) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
-# A copy without a command serves too. The other commands end by themselves.
-function Get-RunningServer {
-    Get-CimInstance Win32_Process -Filter "Name = 'kino.exe'" |
-        Where-Object { $_.CommandLine -notmatch '\s(check|bench|autostart)(\s|$)' }
-}
-
-foreach ($server in Get-RunningServer) {
-    Write-Host "stopping $($server.ProcessId)"
-    $process = Get-Process -Id $server.ProcessId -ErrorAction SilentlyContinue
-    if (-not $process) { continue }
-    Stop-Process -InputObject $process -Force
-    if (-not $process.WaitForExit(20000)) {
-        throw "kino ($($server.ProcessId)) is still running. Close it, then run this again."
-    }
-}
-
+Stop-DevServer
 Write-Host "starting $exe"
-# The task keeps kino hidden and brings it back after a crash. Without one, kino makes it now.
-$task = Get-ScheduledTask -TaskName 'kino' -ErrorAction SilentlyContinue
-$started = $false
-if ($task -and $task.Actions[0].Execute -eq $exe) {
-    try { $task | Start-ScheduledTask; $started = $true } catch { Write-Host "the task did not start: $_" }
-}
-if (-not $started) {
-    Start-Process -FilePath $exe -ArgumentList 'serve' -WorkingDirectory $root -WindowStyle Hidden
-}
+Start-Process -FilePath $exe -ArgumentList 'serve' -WorkingDirectory $dir -WindowStyle Hidden
 
 Start-Sleep -Seconds 5
-if (-not (Get-RunningServer | Where-Object { $_.ExecutablePath -eq $exe })) {
-    throw 'kino stopped at once. The reason is at the end of data\kino.log.'
+if (-not (Get-DevServer)) {
+    throw 'kino-dev stopped at once. The reason is at the end of .dev\data\kino.log.'
 }
-Write-Host 'kino runs in the background. This window can be closed. Log: data\kino.log'
+Write-Host 'The dev service runs in the background. This window can be closed. Log: .dev\data\kino.log'

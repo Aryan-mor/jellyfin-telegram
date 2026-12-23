@@ -1,7 +1,29 @@
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { environmentAddress, localAddress, portFrom } from "./install-folder";
+import {
+  environmentAddress,
+  installFolder,
+  localAddress,
+  portFrom,
+  serviceProgram,
+} from "./install-folder";
 
-vi.mock("electron", () => ({ app: { getPath: () => "/home/sample" } }));
+const electron = vi.hoisted(() => ({ isPackaged: true }));
+
+vi.mock("electron", () => ({
+  app: {
+    getPath: () => "/home/sample",
+    getAppPath: () => "/repo/desktop",
+    get isPackaged() {
+      return electron.isPackaged;
+    },
+  },
+}));
+
+afterEach(() => {
+  electron.isPackaged = true;
+  vi.unstubAllEnvs();
+});
 
 describe("portFrom", () => {
   it.each([
@@ -24,10 +46,6 @@ describe("localAddress", () => {
   const KINO = "http://127.0.0.1:8099";
   const OLDER = "http://127.0.0.1:8098";
 
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
   it.each([
     [KINO, OLDER, KINO],
     [KINO, undefined, KINO],
@@ -48,5 +66,18 @@ describe("localAddress", () => {
     vi.stubEnv("JFTG_DIR", "/nowhere");
     expect(environmentAddress()).toBeUndefined();
     expect(localAddress()).toBe("http://127.0.0.1:8099");
+  });
+});
+
+describe("the dev copy", () => {
+  it("stays away from the installed service", () => {
+    vi.stubEnv("KINO_SERVICE_URL", undefined);
+    vi.stubEnv("JFTG_SERVICE_URL", undefined);
+    vi.stubEnv("LOCALAPPDATA", "/installed");
+    vi.stubEnv("JFTG_DIR", "/installed");
+    electron.isPackaged = false;
+    expect(installFolder()).toBe(path.join("/repo", ".dev"));
+    expect(path.basename(serviceProgram())).toMatch(/^kino-dev(\.exe)?$/);
+    expect(localAddress()).toBe("http://127.0.0.1:8100");
   });
 });
