@@ -33,7 +33,7 @@ const (
 
 // Bot talks to people in private chats.
 type Bot interface {
-	SendPrivate(ctx context.Context, botID, userID int64, replyTo int, text string, buttons []tgpool.Button) error
+	SendPrivate(ctx context.Context, botID, userID int64, replyTo int, text string, buttons []tgpool.Button) (int, error)
 	SetPrivateButtons(ctx context.Context, botID, userID int64, messageID int, buttons []tgpool.Button) error
 	AnswerButton(ctx context.Context, botID, queryID int64) error
 	AnswerInline(ctx context.Context, botID, queryID int64, results []tgpool.InlineResult, cacheTime int) error
@@ -90,6 +90,8 @@ type draft struct {
 	askEpisode bool
 	title      string
 	year       int
+	// searchMessage is the bot's message that offers inline search for this video, 0 when none.
+	searchMessage int
 }
 
 type job struct {
@@ -511,6 +513,8 @@ func (s *Service) handleInlineSelection(ctx context.Context, c chat, m tgpool.Pr
 		d.home = false
 		d.confirm = true
 		d.askEpisode = false
+		s.clearButtons(ctx, c, d.searchMessage)
+		d.searchMessage = 0
 		d.title = name
 		d.year = year
 		d.ref = ref
@@ -641,8 +645,12 @@ func (s *Service) askType(ctx context.Context, c chat, d *draft) {
 		movieBtn,
 		{Text: typeHomeText, Data: writeTypeButton(true, d.messageID)},
 	}
-	if err := s.Bot.SendPrivate(ctx, c.bot, c.user, d.messageID, askTypeText(d.video.FileName), buttons); err != nil {
+	sent, err := s.Bot.SendPrivate(ctx, c.bot, c.user, d.messageID, askTypeText(d.video.FileName), buttons)
+	if err != nil {
 		s.Log.Warn("cannot answer a person", "bot", c.bot, "err", err)
+	}
+	if s.Search != nil {
+		d.searchMessage = sent
 	}
 }
 
@@ -651,7 +659,7 @@ func (s *Service) clearButtons(ctx context.Context, c chat, messageID int) {
 		return
 	}
 	if err := s.Bot.SetPrivateButtons(ctx, c.bot, c.user, messageID, nil); err != nil {
-		s.Log.Debug("cannot clear buttons", "bot", c.bot, "message", messageID, "err", err)
+		s.Log.Warn("cannot clear buttons", "bot", c.bot, "message", messageID, "err", err)
 	}
 }
 
@@ -667,13 +675,13 @@ func (s *Service) ask(ctx context.Context, c chat, d *draft, found []title) {
 			Data: writeButton(t.series, d.messageID, d.ref.TMDB),
 		})
 	}
-	if err := s.Bot.SendPrivate(ctx, c.bot, c.user, d.messageID, askKindText(d.ref.TMDB), buttons); err != nil {
+	if _, err := s.Bot.SendPrivate(ctx, c.bot, c.user, d.messageID, askKindText(d.ref.TMDB), buttons); err != nil {
 		s.Log.Warn("cannot answer a person", "bot", c.bot, "err", err)
 	}
 }
 
 func (s *Service) say(ctx context.Context, c chat, replyTo int, text string) {
-	if err := s.Bot.SendPrivate(ctx, c.bot, c.user, replyTo, text, nil); err != nil {
+	if _, err := s.Bot.SendPrivate(ctx, c.bot, c.user, replyTo, text, nil); err != nil {
 		s.Log.Warn("cannot answer a person", "bot", c.bot, "err", err)
 	}
 }

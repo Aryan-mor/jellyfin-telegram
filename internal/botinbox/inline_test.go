@@ -2,6 +2,7 @@ package botinbox
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -99,6 +100,30 @@ func TestInlineMovieFlowConfirmAndIndex(t *testing.T) {
 		BotID: botID, UserID: person, MessageID: 51, QueryID: 99, Button: conf.buttons[0].Data,
 	})
 	k.wantOne(1, "The Matrix", naming.Ref{TMDB: 603, Movie: true})
+	if !slices.Contains(k.bot.cleared, 51) {
+		t.Fatalf("confirm should clear its buttons, cleared = %v", k.bot.cleared)
+	}
+}
+
+func TestInlineNewPickClearsTheOldSearchButtons(t *testing.T) {
+	k := newTalk(t)
+	k.s.Search = &fakeSearcher{}
+	k.video(1, "Inception.2010.1080p.BluRay.mkv", "")
+	asked := sentID(len(k.bot.sent))
+	pick := func(messageID int) {
+		k.s.handle(t.Context(), tgpool.Private{
+			BotID: botID, UserID: person, MessageID: messageID, ViaBot: true,
+			Text: "🎬 Inception (2010)\nhttps://www.themoviedb.org/movie/603",
+		})
+	}
+
+	pick(50)
+	first := sentID(len(k.bot.sent))
+	pick(52)
+
+	if want := []int{asked, first}; !slices.Equal(k.bot.cleared, want) {
+		t.Fatalf("cleared = %v, want %v", k.bot.cleared, want)
+	}
 }
 
 func TestInlineSeriesWithEpisodeInFilename(t *testing.T) {

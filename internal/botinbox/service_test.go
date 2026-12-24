@@ -25,6 +25,9 @@ type sent struct {
 	buttons []tgpool.Button
 }
 
+// sentID is the id the fake gives to the n-th message it sends.
+func sentID(n int) int { return 1000 + n }
+
 type fakeBot struct {
 	sent     []sent
 	cleared  []int
@@ -34,9 +37,9 @@ type fakeBot struct {
 	inlineID int64
 }
 
-func (b *fakeBot) SendPrivate(_ context.Context, _, _ int64, replyTo int, text string, buttons []tgpool.Button) error {
+func (b *fakeBot) SendPrivate(_ context.Context, _, _ int64, replyTo int, text string, buttons []tgpool.Button) (int, error) {
 	b.sent = append(b.sent, sent{replyTo, text, buttons})
-	return nil
+	return sentID(len(b.sent)), nil
 }
 
 func (b *fakeBot) SetPrivateButtons(_ context.Context, _, _ int64, messageID int, buttons []tgpool.Button) error {

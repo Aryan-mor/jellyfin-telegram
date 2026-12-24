@@ -87,19 +87,20 @@ func (p *Pool) OnPrivate(ctx context.Context, fn func(Private)) {
 	}
 }
 
-// SendPrivate writes to a person as a bot. replyTo may be zero. It does not wait for the channel
-// work of that bot.
-func (p *Pool) SendPrivate(ctx context.Context, botID, userID int64, replyTo int, text string, buttons []Button) error {
+// SendPrivate writes to a person as a bot and returns the id of the message, or 0 when Telegram
+// does not report it. replyTo may be zero. It does not wait for the channel work of that bot.
+func (p *Pool) SendPrivate(ctx context.Context, botID, userID int64, replyTo int, text string, buttons []Button) (int, error) {
 	b, err := p.findBot(botID)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	err = b.sendPrivate(ctx, userID, replyTo, text, buttons)
+	id, err := b.sendPrivate(ctx, userID, replyTo, text, buttons)
 	p.didID(botID, "answer a person", "", err)
-	return err
+	return id, err
 }
 
-// SetPrivateButtons puts buttons under a message the bot already sent to a person.
+// SetPrivateButtons puts buttons under a message the bot already sent to a person. No buttons
+// takes the keyboard away.
 func (p *Pool) SetPrivateButtons(ctx context.Context, botID, userID int64, messageID int, buttons []Button) error {
 	b, err := p.findBot(botID)
 	if err != nil {
@@ -284,17 +285,28 @@ func (b *bot) setPrivateButtons(ctx context.Context, userID int64, messageID int
 	if err != nil {
 		return err
 	}
-	edit := &tg.MessagesEditMessageRequest{Peer: &tg.InputPeerUser{UserID: userID, AccessHash: b.inbox.hash(userID)}, ID: messageID}
-	edit.SetReplyMarkup(inlineKeyboard(buttons))
+	edit := buttonsEdit(&tg.InputPeerUser{UserID: userID, AccessHash: b.inbox.hash(userID)}, messageID, buttons)
 	if _, err := api.MessagesEditMessage(ctx, edit); err != nil && !tgerr.Is(err, "MESSAGE_NOT_MODIFIED") {
 		return err
 	}
 	return nil
 }
 
+// buttonsEdit changes the keyboard of a message. To remove one, the markup has to be left out:
+// Telegram does not take an empty keyboard for that.
+func buttonsEdit(peer tg.InputPeerClass, messageID int, buttons []Button) *tg.MessagesEditMessageRequest {
+	edit := &tg.MessagesEditMessageRequest{Peer: peer, ID: messageID}
+	if len(buttons) > 0 {
+		edit.SetReplyMarkup(inlineKeyboard(buttons))
+	}
+	return edit
+}
+
 func sentPrivateID(res tg.UpdatesClass) int {
 	var updates []tg.UpdateClass
 	switch v := res.(type) {
+	case *tg.UpdateShortSentMessage:
+		return v.ID
 	case *tg.Updates:
 		updates = v.Updates
 	case *tg.UpdatesCombined:
@@ -313,14 +325,14 @@ func sentPrivateID(res tg.UpdatesClass) int {
 	return 0
 }
 
-func (b *bot) sendPrivate(ctx context.Context, userID int64, replyTo int, text string, buttons []Button) error {
+func (b *bot) sendPrivate(ctx context.Context, userID int64, replyTo int, text string, buttons []Button) (int, error) {
 	api, _, err := b.conn()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	id, err := randomID()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	req := &tg.MessagesSendMessageRequest{
 		Peer:      &tg.InputPeerUser{UserID: userID, AccessHash: b.inbox.hash(userID)},
@@ -334,10 +346,11 @@ func (b *bot) sendPrivate(ctx context.Context, userID int64, replyTo int, text s
 	if len(buttons) > 0 {
 		req.SetReplyMarkup(inlineKeyboard(buttons))
 	}
-	if _, err := api.MessagesSendMessage(ctx, req); err != nil {
-		return fmt.Errorf("messages.sendMessage: %w", err)
+	res, err := api.MessagesSendMessage(ctx, req)
+	if err != nil {
+		return 0, fmt.Errorf("messages.sendMessage: %w", err)
 	}
-	return nil
+	return sentPrivateID(res), nil
 }
 
 // inlineKeyboard puts each button on its own row, because a film title is long.

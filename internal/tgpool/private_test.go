@@ -153,3 +153,22 @@ func TestInboxDeliversInlineQueriesAndViaBot(t *testing.T) {
 		t.Errorf("second button = %#v", kb.Rows[1].Buttons[0].Type)
 	}
 }
+
+func TestButtonsEditLeavesTheMarkupOutToRemoveTheKeyboard(t *testing.T) {
+	peer := &tg.InputPeerUser{UserID: 5}
+	edit := buttonsEdit(peer, 10, nil)
+	edit.SetFlags()
+	if _, ok := edit.GetReplyMarkup(); ok {
+		t.Fatalf("markup should be left out: %+v", edit)
+	}
+	edit = buttonsEdit(peer, 10, []Button{{Text: "Confirm", Data: "cf:1"}})
+	if _, ok := edit.GetReplyMarkup(); !ok {
+		t.Fatalf("markup is missing: %+v", edit)
+	}
+}
+
+func TestSentPrivateIDReadsAShortAnswer(t *testing.T) {
+	if got := sentPrivateID(&tg.UpdateShortSentMessage{ID: 42}); got != 42 {
+		t.Fatalf("id = %d, want 42", got)
+	}
+}

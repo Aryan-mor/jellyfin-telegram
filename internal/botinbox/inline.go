@@ -136,9 +136,11 @@ func (s *Service) askConfirm(ctx context.Context, c chat, d *draft) {
 	}
 	buttons = append(buttons, tgpool.SwitchInlineButton(searchAgainText, ""))
 	text := confirmText(d.title, d.year, d.ref, d.video.FileName)
-	if err := s.Bot.SendPrivate(ctx, c.bot, c.user, d.messageID, text, buttons); err != nil {
+	sent, err := s.Bot.SendPrivate(ctx, c.bot, c.user, d.messageID, text, buttons)
+	if err != nil {
 		s.Log.Warn("cannot send confirmation", "bot", c.bot, "err", err)
 	}
+	d.searchMessage = sent
 }
 
 func writeConfirmButton(messageID int) string {
