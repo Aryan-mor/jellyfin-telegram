@@ -13,7 +13,7 @@
 | `internal/catalog` | SQLite index of files |
 | `internal/jfapi` | The built-in media server. Answers the Jellyfin API from the catalog, with its own users, tokens and progress in SQLite |
 | `internal/discovery` | Answers the network search of Jellyfin apps on UDP 7359 |
-| `internal/backup` | Encrypted copies of `kino.db` in the library channel, and their restore at the next start |
+| `internal/backup` | Copies of `catalog.db` and `kino.db` in the library channel, and their restore on a new computer |
 | `internal/extsubs` | Subtitles a player loads beside a video: posted files, archives and online finds, kept on disk and converted between formats |
 | `internal/prepare` | Measures new files and finds their subtitles when there is no external Jellyfin |
 | `internal/tmdb` | Title, season and picture details from TMDB |
@@ -90,10 +90,12 @@ episodes from the library paths the indexer chose. Two files of one film become 
   beside the short code, and only the secret can be traded for a token.
 - **Media segments** come from the chapters in the header of an MKV file. They are read when a player first
   asks, and kept beside the measurements of that file. A title has to match as a whole.
-- **Backup.** `VACUUM INTO` copies the database while it is in use. The copy is packed and sealed with
-  AES-256-GCM. The key is random and is kept in the Saved Messages of a signed-in account, not made from the
-  account id, because every member of the channel can see that id. Nothing is sent before the key is stored
-  there. A restored database is checked, kept beside the present one and put in place at the next start.
+- **Backup.** `VACUUM INTO` copies the databases while they are in use. The copies are packed into a plain
+  `tar.gz`, split into parts of 49 MB when needed. A bot cannot search a channel, so a server that misses a
+  database walks the channel by message id, newest first, and stops at the first whole backup. It does this
+  before it opens any database, and waits while the channel cannot be read, so that an empty server never
+  backs itself up over a good copy. A restored catalog forgets what was measured, because that stayed on the
+  old disk.
 
 The rest of this file about `.strm` files, probing and Jellyfin's caches is about an external Jellyfin.
 

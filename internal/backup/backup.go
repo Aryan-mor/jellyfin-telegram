@@ -1,5 +1,5 @@
-// Package backup keeps an encrypted copy of the users, the watch state and the requests in the
-// library channel, so a lost disk does not lose them. The videos are in Telegram anyway.
+// Package backup keeps a copy of the databases in the library channel and brings it back on a new
+// computer. The copy is not encrypted: whoever can see the channel can open it.
 package backup
 
 import (
@@ -22,12 +22,21 @@ const (
 	CheckEvery = 15 * time.Minute
 
 	keep = 3
-	// The channel index takes .zip for subtitles, so the name must not end in that.
-	extension = ".kinobak"
 )
 
-// ErrOff means the backup is not turned on.
-var ErrOff = errors.New("turn the backup on first")
+// errOff means a backup was asked for while the daily backup is switched off.
+var errOff = errors.New("turn the backup on first")
+
+// Database is one file that is backed up and restored.
+type Database struct {
+	// File is where it lives. Its base name is its name in the archive.
+	File string
+	// Snapshot writes a copy of the open database to a new file. Only a backup needs it.
+	Snapshot func(ctx context.Context, file string) error
+	// Adopt refuses a restored file that does not fit this server, and readies one that does.
+	// Only a restore needs it.
+	Adopt func(ctx context.Context, file string) error
+}
 
 // Channel is where the copies are kept. *tgpool.Pool is one.
 type Channel interface {
@@ -37,42 +46,48 @@ type Channel interface {
 
 // Options configures the service.
 type Options struct {
-	// Database is the file that is backed up and restored.
-	Database string
-	// Snapshot writes a copy of the open database to a new file.
-	Snapshot func(ctx context.Context, file string) error
-	// Check refuses a restored file that is not such a database.
-	Check   func(ctx context.Context, file string) error
-	Channel Channel
-	Vault   Vault
+	Databases []Database
+	Channel   Channel
 	// ChannelID is the channel behind Channel.
 	ChannelID int64
-	// StateFile keeps the switch, the key and what was sent.
+	// StateFile keeps what was sent.
 	StateFile string
 	Log       *slog.Logger
 }
 
-// copyRecord is one backup in the channel.
-type copyRecord struct {
-	Message int       `json:"message"`
-	Channel int64     `json:"channel"`
-	At      time.Time `json:"at"`
-	Size    int       `json:"size"`
+// Copy is one backup in the channel, in one message or in several parts.
+type Copy struct {
+	Messages []int     `json:"messages,omitempty"`
+	Channel  int64     `json:"channel"`
+	At       time.Time `json:"at"`
+	Size     int       `json:"size"`
+	// Message is where an earlier version wrote the one message of a copy.
+	Message int `json:"message,omitempty"`
+}
+
+func (c Copy) messages() []int {
+	if c.Message != 0 {
+		return []int{c.Message}
+	}
+	return c.Messages
 }
 
 type state struct {
-	On     bool         `json:"on"`
-	Key    HeldKey      `json:"key"`
-	Copies []copyRecord `json:"copies"` // oldest first
-	Error  string       `json:"error,omitempty"`
+	// On is nil until somebody touches the switch, and the backup is on then.
+	On     *bool  `json:"on,omitempty"`
+	Copies []Copy `json:"copies"` // oldest first
+	Error  string `json:"error,omitempty"`
 }
+
+func (s state) on() bool { return s.On == nil || *s.On }
 
 // Service makes the backups.
 type Service struct {
-	o   Options
-	now func() time.Time
+	o        Options
+	now      func() time.Time
+	partSize int
 
-	// work lets one backup or restore run at a time.
+	// work lets one backup run at a time.
 	work sync.Mutex
 
 	mu    sync.Mutex
@@ -81,7 +96,7 @@ type Service struct {
 
 // New reads what was kept from the last run.
 func New(o Options) (*Service, error) {
-	s := &Service{o: o, now: time.Now}
+	s := &Service{o: o, now: time.Now, partSize: partSize}
 	raw, err := os.ReadFile(o.StateFile)
 	if errors.Is(err, fs.ErrNotExist) {
 		return s, nil
@@ -95,18 +110,36 @@ func New(o Options) (*Service, error) {
 	return s, nil
 }
 
+// HasCopy reports whether a backup of this server is in the channel.
+func (s *Service) HasCopy() bool { return len(s.copies()) > 0 }
+
+// Remember records a copy that a restore came from, so the next one is made when it is due.
+func (s *Service) Remember(c Copy) error {
+	return s.change(func(st *state) { st.Copies = append(st.Copies, c) })
+}
+
+// Turn switches the daily backup.
+func (s *Service) Turn(on bool) error {
+	return s.change(func(st *state) {
+		st.On = &on
+		st.Error = ""
+	})
+}
+
 func (s *Service) current() state {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.state
 }
 
+func (s *Service) copies() []Copy { return s.current().Copies }
+
 // change saves the state before it counts.
 func (s *Service) change(edit func(*state)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := s.state
-	next.Copies = append([]copyRecord(nil), s.state.Copies...)
+	next.Copies = append([]Copy(nil), s.state.Copies...)
 	edit(&next)
 	raw, err := json.MarshalIndent(next, "", "  ")
 	if err != nil {
@@ -128,28 +161,14 @@ func replaceFile(file string, data []byte) error {
 	return os.Rename(draft, file)
 }
 
-// Turn switches the daily backup. It goes on only once the key is safe in Telegram.
-func (s *Service) Turn(ctx context.Context, on bool) error {
-	s.work.Lock()
-	defer s.work.Unlock()
-	if on {
-		if _, err := s.secureKey(ctx); err != nil {
-			return err
-		}
-	}
-	return s.change(func(st *state) {
-		st.On = on
-		st.Error = ""
-	})
-}
-
-// RunDue makes a backup when it is on and the last one is old enough.
+// RunDue makes a backup when the last one is old enough, or there is none.
 func (s *Service) RunDue(ctx context.Context) {
 	st := s.current()
-	if !st.On {
+	if !st.on() {
 		return
 	}
-	if n := len(st.Copies); n > 0 && s.now().Sub(st.Copies[n-1].At) < Every {
+	copies := st.Copies
+	if n := len(copies); n > 0 && s.now().Sub(copies[n-1].At) < Every {
 		return
 	}
 	if err := s.Run(ctx); err != nil && ctx.Err() == nil {
@@ -161,8 +180,11 @@ func (s *Service) RunDue(ctx context.Context) {
 func (s *Service) Run(ctx context.Context) error {
 	s.work.Lock()
 	defer s.work.Unlock()
-	err := s.send(ctx)
-	if ctx.Err() != nil || errors.Is(err, ErrOff) {
+	if !s.current().on() {
+		return errOff
+	}
+	err := s.make(ctx)
+	if ctx.Err() != nil {
 		return err
 	}
 	message := ""
@@ -178,97 +200,79 @@ func (s *Service) Run(ctx context.Context) error {
 	return err
 }
 
-func (s *Service) send(ctx context.Context) error {
-	if !s.current().On {
-		return ErrOff
-	}
-	key, err := s.secureKey(ctx)
+func (s *Service) make(ctx context.Context) error {
+	archive, err := s.snapshot(ctx)
 	if err != nil {
 		return err
 	}
-	database, err := s.snapshot(ctx)
-	if err != nil {
-		return err
-	}
-	sealed, err := seal(key, database)
-	if err != nil {
-		return err
-	}
-	at := s.now().UTC()
-	name := "kino-" + at.Format("2006-01-02-1504") + extension
-	caption := "Kino backup, " + at.Format("2006-01-02") + ". It is encrypted, and its key is in the Saved Messages of the account that made it. To restore it, open the Kino app, Settings, Backup."
-	id, err := s.o.Channel.SendDocument(ctx, name, caption, sealed, 0)
-	if err != nil {
-		return fmt.Errorf("send the backup: %w", err)
-	}
-	s.o.Log.Info("backup sent", "message", id, "bytes", len(sealed))
-	return s.change(func(st *state) {
-		st.Copies = append(st.Copies, copyRecord{Message: id, Channel: s.o.ChannelID, At: at, Size: len(sealed)})
-	})
+	return s.send(ctx, archive)
 }
 
+// snapshot copies the open databases and packs the copies into one archive.
 func (s *Service) snapshot(ctx context.Context) ([]byte, error) {
-	dir, err := os.MkdirTemp(filepath.Dir(s.o.Database), "backup-")
+	dir, err := os.MkdirTemp(filepath.Dir(s.o.StateFile), "backup-")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	file := filepath.Join(dir, "copy.db")
-	if err := s.o.Snapshot(ctx, file); err != nil {
-		return nil, err
+	var files []string
+	for _, db := range s.o.Databases {
+		file := filepath.Join(dir, filepath.Base(db.File))
+		if err := db.Snapshot(ctx, file); err != nil {
+			return nil, fmt.Errorf("copy %s: %w", filepath.Base(db.File), err)
+		}
+		files = append(files, file)
 	}
-	return os.ReadFile(file)
+	return pack(files)
 }
 
-// dropOld deletes the copies beyond the last few. Only messages this service posted to this very
-// channel are touched, because an id means another message in another channel.
-func (s *Service) dropOld(ctx context.Context) {
-	copies := s.current().Copies
-	gone := map[int]bool{}
-	for _, c := range copies[:max(0, len(copies)-keep)] {
-		if c.Channel != s.o.ChannelID {
-			gone[c.Message] = true
-			continue
+func (s *Service) send(ctx context.Context, archive []byte) error {
+	at := s.now().UTC()
+	parts := split(archive, s.partSize)
+	sent := make([]int, 0, len(parts))
+	for i, part := range parts {
+		name := partName(at, i+1, len(parts))
+		id, err := s.o.Channel.SendDocument(ctx, name, caption(at, i+1, len(parts)), part, 0)
+		if err != nil {
+			s.remove(ctx, sent)
+			return fmt.Errorf("send the backup: %w", err)
 		}
-		if err := s.o.Channel.DeleteMessages(ctx, []int{c.Message}); err != nil {
-			s.o.Log.Warn("cannot delete an old backup", "message", c.Message, "err", err)
-			continue
-		}
-		gone[c.Message] = true
+		sent = append(sent, id)
 	}
-	if len(gone) == 0 {
+	s.o.Log.Info("backup sent", "parts", len(sent), "bytes", len(archive))
+	return s.change(func(st *state) {
+		st.Copies = append(st.Copies, Copy{Messages: sent, Channel: s.o.ChannelID, At: at, Size: len(archive)})
+	})
+}
+
+// remove deletes messages and reports whether all of them are gone.
+func (s *Service) remove(ctx context.Context, ids []int) bool {
+	if len(ids) == 0 {
+		return true
+	}
+	if err := s.o.Channel.DeleteMessages(ctx, ids); err != nil {
+		s.o.Log.Warn("cannot delete an old backup", "messages", ids, "err", err)
+		return false
+	}
+	return true
+}
+
+// dropOld deletes the copies beyond the last few. Only messages this server posted or restored from
+// this very channel are touched, because an id means another message in another channel.
+func (s *Service) dropOld(ctx context.Context) {
+	copies := s.copies()
+	var left []Copy
+	for i, c := range copies {
+		old := i < len(copies)-keep
+		if old && (c.Channel != s.o.ChannelID || s.remove(ctx, c.messages())) {
+			continue
+		}
+		left = append(left, c)
+	}
+	if len(left) == len(copies) {
 		return
 	}
-	err := s.change(func(st *state) {
-		last := len(st.Copies) - keep
-		var left []copyRecord
-		for i, c := range st.Copies {
-			if i >= last || !gone[c.Message] {
-				left = append(left, c)
-			}
-		}
-		st.Copies = left
-	})
-	if err != nil {
+	if err := s.change(func(st *state) { st.Copies = left }); err != nil {
 		s.o.Log.Warn("cannot save the list of backups", "err", err)
 	}
-}
-
-// Restore checks a backup and keeps it ready for the next start, where Apply puts it in place.
-func (s *Service) Restore(ctx context.Context, file []byte) error {
-	s.work.Lock()
-	defer s.work.Unlock()
-	database, err := s.open(ctx, file)
-	if err != nil {
-		return err
-	}
-	draft := s.o.Database + stagedSuffix + ".tmp"
-	defer os.Remove(draft)
-	if err := os.WriteFile(draft, database, 0o600); err != nil {
-		return err
-	}
-	if err := s.o.Check(ctx, draft); err != nil {
-		return fmt.Errorf("%w: %w", ErrNotBackup, err)
-	}
-	return os.Rename(draft, s.o.Database+stagedSuffix)
 }

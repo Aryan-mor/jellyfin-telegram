@@ -19,7 +19,6 @@ import (
 
 	"github.com/Aryan-mor/kino/internal/actlog"
 	"github.com/Aryan-mor/kino/internal/autoupload"
-	"github.com/Aryan-mor/kino/internal/backup"
 	"github.com/Aryan-mor/kino/internal/blockstore"
 	"github.com/Aryan-mor/kino/internal/catalog"
 	"github.com/Aryan-mor/kino/internal/chanindex"
@@ -178,15 +177,6 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 		return fmt.Errorf("gateway token: %w", err)
 	}
 
-	cat, err := catalog.Open(filepath.Join(cfg.DataDir, "catalog.db"))
-	if err != nil {
-		return fmt.Errorf("open catalog: %w", err)
-	}
-	defer cat.Close()
-	if err := checkChannelUnchanged(ctx, cat, cfg.ChannelID); err != nil {
-		return err
-	}
-
 	store, err := blockstore.Open(filepath.Join(cfg.DataDir, "cache"), cfg.CacheBytes)
 	if err != nil {
 		return fmt.Errorf("open cache: %w", err)
@@ -218,6 +208,20 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 		return err
 	}
 	wizard.Logf("Telegram is connected")
+
+	// A new computer gets the databases of the old one here, before any of them is opened.
+	restored, err := restoreBackup(ctx, cfg, pool, wizard, log)
+	if err != nil {
+		return fmt.Errorf("restore the backup: %w", err)
+	}
+	cat, err := catalog.Open(catalogFile(cfg))
+	if err != nil {
+		return fmt.Errorf("open catalog: %w", err)
+	}
+	defer cat.Close()
+	if err := checkChannelUnchanged(ctx, cat, cfg.ChannelID); err != nil {
+		return err
+	}
 
 	// Seerr's download, unpacking and first start do not need Jellyfin, so they run beside it. The panel
 	// does not wait for them: /seerr/ shows how far Seerr is until it is ready.
@@ -324,10 +328,9 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 	if journal != nil && users != nil {
 		users.SetJournal(journal)
 	}
-	if own != nil {
-		if err := own.openBackup(cfg, pool, users, log); err != nil {
-			return err
-		}
+	backups, err := openBackup(cfg, cat, own, pool, restored, log)
+	if err != nil {
+		return err
 	}
 	personal := startHome(cfg, envPath, cat, users, log)
 	accounts := newAccountControl(cfg, envPath, users)
@@ -340,8 +343,9 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 	channelIndex := startChannelIndex(ctx, cfg, cat, pool, sources, news, users, log)
 	var asked *requestQueue
 	var requests setup.Mounter
+	requests = backups
 	if own != nil {
-		asked, requests = own.asked, own.panel(cfg, store)
+		asked, requests = own.asked, mounters{own.panel(cfg, store), backups}
 	}
 	search := startSearch(cfg, envPath, cat, sources, users, tagIndex, news, asked, log)
 	if seerrTarget != nil {
@@ -440,7 +444,6 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 			return err
 		}
 		go own.refreshMetadata(ctx, log)
-		go repeatWork(ctx, backup.CheckEvery, own.backup.RunDue)
 		go own.answerSearches(ctx, cfg.GatewayListen, log)
 	}
 	if cfg.JellyfinEnabled() {
@@ -530,11 +533,13 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 		idx.KeepUnmatched()
 	}
 	added := startBotInbox(ctx, cfg, envPath, pool, cat, users, hub, idx, resolver, turn, log)
+	synced := make(chan struct{})
 	loopDone := make(chan struct{})
 	go func() {
 		defer close(loopDone)
-		syncLoop(ctx, cfg, idx, homeIdx, files, pool, cat, added, log)
+		syncLoop(ctx, cfg, idx, homeIdx, files, pool, cat, added, synced, log)
 	}()
+	go runBackups(ctx, backups, synced)
 	archiveDone := make(chan struct{})
 	go func() {
 		defer close(archiveDone)
@@ -1511,7 +1516,7 @@ func syncHome(ctx context.Context, idx *indexer.Indexer, log *slog.Logger) {
 	}
 }
 
-func syncLoop(parent context.Context, cfg config.Config, idx, homeIdx *indexer.Indexer, files preparer, pool *tgpool.Pool, cat *catalog.Catalog, sent <-chan struct{}, log *slog.Logger) {
+func syncLoop(parent context.Context, cfg config.Config, idx, homeIdx *indexer.Indexer, files preparer, pool *tgpool.Pool, cat *catalog.Catalog, sent <-chan struct{}, synced chan<- struct{}, log *slog.Logger) {
 	ctx := parent
 	probe := func(refresh bool) {
 		if files == nil {
@@ -1565,6 +1570,7 @@ func syncLoop(parent context.Context, cfg config.Config, idx, homeIdx *indexer.I
 		log.Warn("initial sync failed", "err", err)
 	}
 	log.Info("initial sync finished", "added", added)
+	close(synced)
 	reconcile()
 	changed := identify()
 	if homeIdx != nil {

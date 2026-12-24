@@ -568,7 +568,7 @@ func (b *bot) sendDocument(ctx context.Context, name, caption string, data []byt
 		Peer: &tg.InputPeerChannel{ChannelID: channel.ChannelID, AccessHash: channel.AccessHash},
 		Media: &tg.InputMediaUploadedDocument{
 			File:       file,
-			MimeType:   "application/zip",
+			MimeType:   mimeOf(name),
 			Attributes: []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: name}},
 		},
 		Message:  sign.Fit(caption),
@@ -585,6 +585,14 @@ func (b *bot) sendDocument(ctx context.Context, name, caption string, data []byt
 		return id, nil
 	}
 	return 0, errors.New("telegram did not report the new message id")
+}
+
+// mimeOf tells apps what a posted archive is.
+func mimeOf(name string) string {
+	if strings.EqualFold(path.Ext(name), ".zip") {
+		return "application/zip"
+	}
+	return "application/octet-stream"
 }
 
 func sentMessageID(res tg.UpdatesClass) int {
@@ -871,6 +879,7 @@ func messageFromTG(m *tg.Message, channelID int64, photos bool, hashes map[int64
 		Edited:     editedAt(m),
 		File:       fileFromMessage(m, channelID, photos),
 		Attachment: attachmentFromMessage(m),
+		Document:   namedDocument(m),
 	}
 	if msg.File != nil {
 		msg.File.AccessHash = msg.AccessHash
@@ -896,21 +905,25 @@ func messageParts(m *tg.Message) (from int64, reply int) {
 	return from, reply
 }
 
-func attachmentFromMessage(m *tg.Message) *media.Attachment {
+func namedDocument(m *tg.Message) *media.Document {
 	doc := documentOf(m)
 	if doc == nil {
 		return nil
 	}
-	name := ""
 	for _, a := range doc.Attributes {
 		if v, ok := a.(*tg.DocumentAttributeFilename); ok {
-			name = v.FileName
+			return &media.Document{ID: doc.ID, Size: doc.Size, Name: v.FileName}
 		}
 	}
-	if !attachmentExtensions[strings.ToLower(path.Ext(name))] {
+	return nil
+}
+
+func attachmentFromMessage(m *tg.Message) *media.Attachment {
+	doc := namedDocument(m)
+	if doc == nil || !attachmentExtensions[strings.ToLower(path.Ext(doc.Name))] {
 		return nil
 	}
-	att := &media.Attachment{MessageID: m.ID, DocID: doc.ID, Size: doc.Size, FileName: name}
+	att := &media.Attachment{MessageID: m.ID, DocID: doc.ID, Size: doc.Size, FileName: doc.Name}
 	if h, ok := m.ReplyTo.(*tg.MessageReplyHeader); ok {
 		att.ReplyTo = h.ReplyToMsgID
 	}

@@ -8,7 +8,6 @@ const backupSchema = z.object({
   on: flag,
   lastAt: text,
   size: number,
-  copies: number,
   error: text,
 });
 

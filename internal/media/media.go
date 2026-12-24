@@ -82,4 +82,13 @@ type Message struct {
 	File *File
 	// Attachment is set when the message holds a subtitle file.
 	Attachment *Attachment
+	// Document is set when the message holds any file with a name.
+	Document *Document
+}
+
+// Document names a file in a message, whatever it holds.
+type Document struct {
+	ID   int64
+	Size int64
+	Name string
 }

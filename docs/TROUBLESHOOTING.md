@@ -110,10 +110,6 @@ gone, press **Change password** on the **Overview** page of the app.
 Allow UDP port 7359 in the firewall of the computer that runs Kino, or type the address. A guest network often
 keeps devices apart.
 
-**"no key fits this file" when I restore a backup.**
-Sign in under **Accounts** with the Telegram account that made the backup. Its key is a message with
-`#kinobackupkey` in the Saved Messages of that account.
-
 **"too many wrong passwords, wait a minute".**
 Five wrong passwords lock the name for a minute. Wait, then try once more.
 

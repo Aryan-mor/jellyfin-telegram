@@ -16,7 +16,7 @@ const lastBackup = ({ lastAt, size }: Backup) =>
         size: traffic(size),
       });
 
-/** The daily backup. The service keeps its key in Telegram, so nobody has to write one down. */
+/** The daily backup. */
 export const BackupCard = () => {
   const { data, error } = useBackup();
   const refresh = useRefreshBackup();
@@ -44,7 +44,7 @@ export const BackupCard = () => {
     <Section
       title={t("Backup")}
       text={t(
-        "Users, watched marks, favourites and requests are only on this disk. An encrypted copy goes to your library channel, and the last three stay there. Kino makes the key itself and keeps it in the Saved Messages of your Telegram account. Do not delete that message.",
+        "Once a day a copy of the library index, users and watched marks goes to your library channel, and a new computer restores it by itself. It is not encrypted: everyone in the channel can open it.",
       )}
     >
       <Row title={label} text={lastBackup(data)}>

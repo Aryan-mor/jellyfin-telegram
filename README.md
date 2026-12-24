@@ -163,7 +163,7 @@ message and what to do. Everything else in this file is optional detail.
 - Apps on the home network find the server by themselves
 - Skip intro and credits, from the named chapters of MKV files
 - The next episode is read ahead before the present one ends
-- Encrypted daily backup of users and watched state to your own channel, with no key to write down
+- Daily backup, on by default, of the library index, users and watched state to your own channel, restored by itself on a new computer
 - Parallel bot pool for fast reads, with HTTP range support and seeking
 - Zero-config setup in a desktop app
 - Everything on one port (8099): the media server, streams and the settings API of the app
@@ -439,9 +439,9 @@ service.
 | Local files | Add folders of videos on this computer and upload what you choose |
 | Upload pace | Set how fast and when files go to Telegram |
 | Settings, Connection | Copy the user name and the password, or show the service on another computer |
+| Settings, Backup | See the last backup, make one now, or turn the daily backup off |
 | Settings, Addresses | Copy the home and Tailscale addresses, and the code for this app on another computer |
 | Settings, Telegram API | Change `api_id` and `api_hash` |
-| Settings, Backup | Turn on the daily backup, make one now, or restore one |
 
 Local files stays hidden until that feature is on. Sources and Upload pace stay hidden
 until a Telegram account is signed in. Creating a mirror or a bot, and making a mirror public
@@ -530,22 +530,19 @@ After five wrong passwords, that name is locked for a minute.
 
 ### Backup
 
-The videos are in Telegram, but the users, the watched marks and the requests are only in `DATA_DIR/kino.db`.
-Turn on **Settings**, **Backup** and an encrypted copy goes to your library channel once a day. The last three
-stay there. It is off until you turn it on, and it needs a signed-in Telegram account.
+The videos are in Telegram. The library index and, with the built-in media server, the users, the watched
+marks and the requests are on your disk, in `DATA_DIR/catalog.db` and `DATA_DIR/kino.db`. Once a day Kino
+puts a copy of them in your library channel, and at once after a start when the last one is older than that.
+It is on by default, and **Settings**, **Backup** turns it off. The last three stay there, and a copy above 49 MB is sent in parts.
 
-There is no key to write down. Kino makes a random one and keeps it as a message in the **Saved Messages** of
-your Telegram account, where the other members of the channel and the bots cannot read it. If you delete that
-message while Kino still runs, the next backup writes it again. Whoever can open your Telegram account can
-also open the backups. The bot tokens, the Telegram sessions and `.env` are not in a backup.
+On a new computer, finish the setup with the same channel. When a database is missing, Kino looks for the
+newest backup in the channel and restores it before it starts. An existing database is never replaced. The
+users keep their passwords. The first admin password is not shown any more after a restore; if you do not
+have it, press **Change password** on the **Overview** page.
 
-To restore, also on a new computer:
-
-1. Finish the setup with the same channel and sign in with the same Telegram account.
-2. Download the newest `.kinobak` file from the channel and choose it under **Settings**, **Backup**.
-3. Restart when the app asks for it.
-
-The database that was there before is kept as `kino.db.before-restore`.
+**A backup is not encrypted.** Everyone who can see the channel can open it: the user names and password
+hashes, what each user watched, the requests, the list of your source channels and the paths of files you uploaded from this computer. A new Kino on the same
+channel starts with these accounts. The bot tokens, the Telegram sessions and `.env` are not in a backup.
 
 ## Using a Jellyfin instead
 
