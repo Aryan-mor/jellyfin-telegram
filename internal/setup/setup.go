@@ -69,6 +69,8 @@ type BotReport struct {
 	Name  string `json:"name"`
 	OK    bool   `json:"ok"`
 	Error string `json:"error,omitempty"`
+	// NeedsAdmin is a bot with a good token that only lacks the admin rights in the channel.
+	NeedsAdmin bool `json:"needs_admin,omitempty"`
 }
 
 // Report is the result of trying the submitted values.

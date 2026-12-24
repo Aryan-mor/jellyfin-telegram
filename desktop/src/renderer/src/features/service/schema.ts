@@ -125,7 +125,7 @@ export const jobSchema = z.object({
   running: flag,
   progress: list(progressLineSchema),
   error: text,
-  result: z.object({ link: text }).nullish(),
+  result: z.object({ link: text, needsAdmin: text }).nullish(),
   owned: list(z.object({ username: z.string(), name: text })),
 });
 

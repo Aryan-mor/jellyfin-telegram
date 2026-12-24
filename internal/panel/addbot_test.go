@@ -2,6 +2,8 @@ package panel
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -61,5 +63,72 @@ func TestAddingABotRunsAsAJobWithSteps(t *testing.T) {
 	kind = ""
 	if status := post(`{"add":"444:secret-dddd"}`); status != http.StatusBadRequest || kind != "" {
 		t.Fatalf("status %d, kind %q", status, kind)
+	}
+}
+
+func TestAddingABotThatIsNotAnAdmin(t *testing.T) {
+	for name, tc := range map[string]struct {
+		makeAdmin  bool
+		promoteErr error
+		stillBad   bool
+		saved      bool
+		promoted   int
+	}{
+		"asks first":                 {},
+		"promotes, then saves":       {makeAdmin: true, saved: true, promoted: 1},
+		"promotion fails":            {makeAdmin: true, promoteErr: errors.New("no rights"), promoted: 1},
+		"still refused after adding": {makeAdmin: true, stillBad: true, promoted: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), ".env")
+			if err := os.WriteFile(path, []byte(envFile), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var promoted []string
+			var result any
+			var jobErr error
+			var steps []string
+			h := New(Options{
+				Code: "secret", EnvPath: path,
+				Verify: func(context.Context, int, string, int64, []string) (setup.Report, error) {
+					bot := setup.BotReport{Name: "@new", OK: len(promoted) > 0 && !tc.stillBad}
+					if !bot.OK {
+						bot.Error, bot.NeedsAdmin = "is not an admin of the channel", true
+					}
+					return setup.Report{Channel: "Films", Bots: []setup.BotReport{bot}}, nil
+				},
+				MakeBotAdmin: func(_ context.Context, _ int64, username string) error {
+					promoted = append(promoted, username)
+					return tc.promoteErr
+				},
+				StartJob: func(_ string, work func(context.Context, Step) (any, error)) error {
+					result, jobErr = work(context.Background(), func(text, _ string) { steps = append(steps, text) })
+					return nil
+				},
+			})
+			srv := httptest.NewServer(h)
+			defer srv.Close()
+			body := fmt.Sprintf(`{"add":"444:secret-dddd","make_admin":%t}`, tc.makeAdmin)
+			res, err := http.Post(srv.URL+"/panel/bots?code=secret", "application/json", strings.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.Body.Close()
+
+			saved, _ := os.ReadFile(path)
+			if got := strings.Contains(string(saved), "444:secret-dddd"); got != tc.saved || (jobErr == nil) != tc.saved {
+				t.Fatalf("saved %v, job error %v", got, jobErr)
+			}
+			if len(promoted) != tc.promoted || (tc.promoted > 0 && promoted[0] != "new") {
+				t.Fatalf("promoted %v", promoted)
+			}
+			asked, _ := result.(map[string]any)
+			if want := !tc.makeAdmin; (asked["needs_admin"] == "@new") != want {
+				t.Fatalf("result %v", result)
+			}
+			if strings.Contains(fmt.Sprint(steps, result, jobErr), "secret-dddd") {
+				t.Fatalf("the token leaked: %v %v %v", steps, result, jobErr)
+			}
+		})
 	}
 }

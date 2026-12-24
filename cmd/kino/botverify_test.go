@@ -32,3 +32,17 @@ func TestBotProblemNamesTheReason(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyASignedInBotCanBeMadeAdmin(t *testing.T) {
+	report := botReport([]tgpool.BotStatus{
+		{Username: "fine", Ready: true, IsAdmin: true},
+		{Username: "plain", Ready: true},
+		{Username: "outside"},
+		{ID: 7},
+	})
+	for i, want := range []bool{false, true, true, false} {
+		if got := report.Bots[i].NeedsAdmin; got != want {
+			t.Errorf("%s: NeedsAdmin = %v, want %v", report.Bots[i].Name, got, want)
+		}
+	}
+}

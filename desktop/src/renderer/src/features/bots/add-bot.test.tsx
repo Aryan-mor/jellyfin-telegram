@@ -1,6 +1,8 @@
 import { cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { ConfirmHost } from "@/components/confirm";
+import { snakeKeys } from "@/lib/key-case";
 import { fakeService, renderWithQueries } from "@/testing/fake-service";
 import { AddBot } from "./add-bot";
 
@@ -75,4 +77,57 @@ it("shows the running step and keeps the token until the job ends", async () => 
     },
     { timeout: 3000 },
   );
+});
+
+const refused = { ...job("Connecting", "@sample_bot: is not an admin of the channel") };
+
+const addNonAdmin = async () => {
+  let sends = 0;
+  const service = fakeService({
+    [ADD]: () => {
+      sends += 1;
+      return { body: { ok: true } };
+    },
+    [JOB]: () => ({
+      body:
+        sends < 2
+          ? { ...refused, result: snakeKeys({ needsAdmin: "@sample_bot" }) }
+          : job("Token saved"),
+    }),
+  });
+  renderWithQueries(
+    <>
+      <AddBot />
+      <ConfirmHost />
+    </>,
+  );
+  const field = screen.getByLabelText<HTMLInputElement>("Bot token");
+  await userEvent.type(field, "111:sample");
+  await userEvent.click(screen.getByRole("button", { name: "Add" }));
+  await screen.findByText("Add the bot to the channel?");
+  return { service, field };
+};
+
+it("makes the bot an admin and adds it once the person agrees", async () => {
+  const { service, field } = await addNonAdmin();
+
+  await userEvent.click(screen.getByRole("button", { name: "Make admin and add" }));
+
+  await waitFor(() => {
+    expect(field.value).toBe("");
+  });
+  expect(service.sentTo("/panel/bots")).toEqual([
+    { add: "111:sample" },
+    snakeKeys({ add: "111:sample", makeAdmin: true }),
+  ]);
+});
+
+it("changes nothing when the person declines", async () => {
+  const { service, field } = await addNonAdmin();
+
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+  expect(await screen.findByText("@sample_bot: is not an admin of the channel")).toBeDefined();
+  expect(field.value).toBe("111:sample");
+  expect(service.sentTo("/panel/bots")).toEqual([{ add: "111:sample" }]);
 });

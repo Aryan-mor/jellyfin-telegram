@@ -38,22 +38,24 @@ export const jobView = () => ({
   ...(job.result ? { result: job.result } : {}),
 });
 
-const startJob = (lines, done, kind = "") => {
+const startJob = (lines, done, kind = "", failure = null) => {
   job.kind = kind;
   job.running = true;
   job.progress = [{ text: "Starting", state: "wait" }];
   job.error = "";
   job.owned = [];
   job.result = null;
+  const last = failure ? "bad" : "ok";
   lines.forEach((text, index) => {
     setTimeout(
       () => {
         job.progress = [
           ...job.progress.map((line) => (line.state === "wait" ? { ...line, state: "ok" } : line)),
-          { text, state: index === lines.length - 1 ? "ok" : "wait" },
+          { text, state: index === lines.length - 1 ? last : "wait" },
         ];
         if (index === lines.length - 1) {
           done();
+          Object.assign(job, failure);
           job.running = false;
         }
       },
@@ -496,9 +498,19 @@ export const changes = {
     }
     return { ok: true };
   },
-  "/panel/bots": ({ add, remove }) => {
+  "/panel/bots": ({ add, remove, make_admin: makeAdmin }) => {
     if (add) {
       const id = Number(String(add).split(":")[0]);
+      // A token that starts with 9 is a bot that is not an admin yet.
+      if (String(add).startsWith("9") && !makeAdmin) {
+        const name = `@bot_${id}`;
+        return startJob(
+          ["Connecting the bot to Telegram and looking for the library channel"],
+          () => undefined,
+          "add-bot",
+          { error: `${name}: is not an admin of the channel`, result: { needs_admin: name } },
+        );
+      }
       return startJob(
         [
           "Connecting the bot to Telegram and looking for the library channel",

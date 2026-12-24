@@ -109,6 +109,9 @@ type Options struct {
 	BotCreate func(r *http.Request, action string, body map[string]any) (any, error)
 	// BotMode turns on one @BotFather switch of a listed bot. It may be nil.
 	BotMode func(r *http.Request, id int64, mode string) error
+	// MakeBotAdmin makes a bot an admin of the channel with a signed-in account. Nil means no
+	// account can do it, so the page does not offer it.
+	MakeBotAdmin func(ctx context.Context, channel int64, username string) error
 	// OnBotAdded is called after a bot token is manually added so background setup (e.g. /setinline) can run.
 	OnBotAdded func(usernames []string)
 	// StartJob runs work in the background as the current job. Nil runs it inside the request.
@@ -984,6 +987,8 @@ func checkSubtitleKeys(ctx context.Context, subdl, gemini *string) error {
 type botsBody struct {
 	Add    string `json:"add"`
 	Remove int64  `json:"remove"`
+	// MakeAdmin lets adding a bot also make it an admin of the channel.
+	MakeAdmin bool `json:"make_admin"`
 }
 
 func (p *panel) handleBots(w http.ResponseWriter, r *http.Request) {
@@ -1002,7 +1007,7 @@ func (p *panel) handleBots(w http.ResponseWriter, r *http.Request) {
 	case add != "" && body.Remove != 0:
 		writeError(w, http.StatusBadRequest, "add one bot or remove one bot, not both")
 	case add != "":
-		p.handleAddBot(w, r, cur, add)
+		p.handleAddBot(w, r, cur, add, body.MakeAdmin)
 	case body.Remove != 0:
 		p.removeBot(w, cur.tokens, body.Remove)
 	default:

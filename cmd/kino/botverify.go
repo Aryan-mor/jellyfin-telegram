@@ -77,7 +77,9 @@ func botReport(statuses []tgpool.BotStatus) setup.Report {
 		if problem == "" {
 			report.Channel = st.ChannelTitle
 		}
-		report.Bots = append(report.Bots, setup.BotReport{Name: name, OK: problem == "", Error: problem})
+		// A bot with a username did sign in, so whatever is wrong is about the channel.
+		needsAdmin := problem != "" && st.Username != ""
+		report.Bots = append(report.Bots, setup.BotReport{Name: name, OK: problem == "", Error: problem, NeedsAdmin: needsAdmin})
 	}
 	return report
 }

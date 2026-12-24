@@ -657,6 +657,7 @@ func settingsPanel(envPath, dataDir string, wizard *setup.Wizard, pool *tgpool.P
 		BotCreate:    jobs.botCreate(users, envPath, channel),
 		ShareDo:      newLibraryShare(users, ctl, jobs, cat, news, channel, homeChannel, envPath).do,
 		BotMode:      setBotMode(pool, users, cat),
+		MakeBotAdmin: botPromoter(users),
 		OnBotAdded: func(usernames []string) {
 			if users == nil {
 				return

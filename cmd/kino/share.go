@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -99,6 +100,21 @@ func (s *libraryShare) startSwitch(move share.Move) error {
 		}
 		return map[string]any{"ok": true, "restart": true}, nil
 	})
+}
+
+// botPromoter makes a bot an admin of a channel with whichever signed-in account may do it.
+// Without accounts there is none.
+func botPromoter(users *tguser.Manager) func(context.Context, int64, string) error {
+	if users == nil {
+		return nil
+	}
+	return func(ctx context.Context, channel int64, username string) error {
+		err := (&share.Service{Accounts: users, Main: channel}).AddBots(ctx, []string{username})
+		if tgsetup.IsTooNewAdmin(err) {
+			return fmt.Errorf("Telegram does not let this account add admins yet. Ask the owner of the channel to add @%s", username)
+		}
+		return err
+	}
 }
 
 // unpinNews lets news use any signed-in account. A choice from before the switch would stop the news

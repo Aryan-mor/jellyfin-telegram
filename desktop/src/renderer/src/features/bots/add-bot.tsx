@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { toast } from "sonner";
+import { confirm } from "@/components/confirm";
 import { Disclosure } from "@/components/disclosure";
 import { Notice } from "@/components/notice";
 import { Section } from "@/components/page";
@@ -9,12 +10,22 @@ import { Input } from "@/components/ui/input";
 import { useJob, useRefreshState } from "@/features/service/queries";
 import { ADD_BOT_JOB } from "@/features/service/schema";
 import { useAction } from "@/hooks/use-action";
-import { t } from "@/lib/i18n";
+import { isolated, t } from "@/lib/i18n";
 import { write } from "@/lib/service";
 
 const POLL_MS = 1000;
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const askToMakeAdmin = (bot: string) =>
+  confirm({
+    title: t("Add the bot to the channel?"),
+    text: t(
+      "The token works, but {{name}} is not an admin of the library channel. Make it an admin with your Telegram account and add it?",
+      { name: isolated(bot) },
+    ),
+    button: t("Make admin and add"),
+  });
 
 /** Adds a bot that already has a token. */
 export const AddBot = () => {
@@ -27,15 +38,25 @@ export const AddBot = () => {
   const running = own?.running === true;
 
   // The token stays in the field until the bot is saved, so a failed try needs no second paste.
-  const add = async () => {
-    await write("/panel/bots", { add: token.trim() });
+  const send = async (body: { add: string; makeAdmin?: boolean }) => {
+    await write("/panel/bots", body);
     let latest = await refetch();
     setSent(true);
     while (!latest.isError && latest.data?.running === true) {
       await pause(POLL_MS);
       latest = await refetch();
     }
-    if (!latest.isError && latest.data?.error === "") {
+    return latest.isError ? undefined : latest.data;
+  };
+
+  const add = async () => {
+    const value = token.trim();
+    let done = await send({ add: value });
+    const bot = done?.result?.needsAdmin ?? "";
+    if (bot !== "" && (await askToMakeAdmin(bot))) {
+      done = await send({ add: value, makeAdmin: true });
+    }
+    if (done?.error === "") {
       setToken("");
       toast(t("Saved. Restart to connect it."));
       await refresh();
