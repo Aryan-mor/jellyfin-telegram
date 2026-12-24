@@ -1575,7 +1575,11 @@ func syncLoop(parent context.Context, cfg config.Config, idx, homeIdx *indexer.I
 		log.Warn("initial sync failed", "err", err)
 	}
 	log.Info("initial sync finished", "added", added)
-	close(synced)
+	// The first backup waits for the whole channel, so a failed full sync is tried again.
+	complete := err == nil
+	if complete {
+		close(synced)
+	}
 	reconcile()
 	changed := identify()
 	if homeIdx != nil {
@@ -1616,9 +1620,17 @@ func syncLoop(parent context.Context, cfg config.Config, idx, homeIdx *indexer.I
 				continue
 			}
 			ctx, stop = hold.Begin(parent)
-			added, err = idx.Sync(ctx, indexer.IncrementalWindow)
+			window := indexer.IncrementalWindow
+			if !complete {
+				window = indexer.FullWindow
+			}
+			added, err = idx.Sync(ctx, window)
 			if err != nil && parent.Err() == nil && ctx.Err() == nil {
 				log.Warn("sync failed", "err", err)
+			}
+			if err == nil && !complete {
+				complete = true
+				close(synced)
 			}
 			if err := idx.RefreshStatus(ctx); err != nil && parent.Err() == nil && ctx.Err() == nil {
 				log.Warn("cannot refresh post status", "err", err)
