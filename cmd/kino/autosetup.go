@@ -11,6 +11,7 @@ import (
 
 	"github.com/Aryan-mor/kino/internal/config"
 	"github.com/Aryan-mor/kino/internal/setup"
+	"github.com/Aryan-mor/kino/internal/share"
 	"github.com/Aryan-mor/kino/internal/tgsetup"
 	"github.com/Aryan-mor/kino/internal/tguser"
 )
@@ -28,6 +29,8 @@ type autoSetup struct {
 	cancel  context.CancelFunc
 	apiID   int
 	apiHash string
+	// maker is the account of the last Create. The bots it lists belong to that account.
+	maker int64
 }
 
 func newAutoSetup(ctx context.Context, dir string, log *slog.Logger) *autoSetup {
@@ -226,6 +229,15 @@ func (a *autoSetup) runner() (*tgsetup.Runner, error) {
 	return &tgsetup.Runner{S: users, Pause: 20 * time.Second}, nil
 }
 
+// pin keeps one job on one account, the best one for the channel the person typed.
+func (a *autoSetup) pin(ctx context.Context, channel string) (context.Context, error) {
+	users, err := a.current()
+	if err != nil {
+		return nil, err
+	}
+	return share.Pin(tguser.Prioritise(ctx), users, channel)
+}
+
 func foundOf(f tgsetup.Found) setup.AutoFound {
 	out := setup.AutoFound{ChannelID: f.ChannelID, Title: f.Title, Tokens: f.Tokens, Bots: f.Bots, Skipped: f.Skipped, Waiting: f.Waiting}
 	for _, b := range f.Owned {
@@ -239,7 +251,10 @@ func (a *autoSetup) Existing(ctx context.Context, channel string) (setup.AutoFou
 	if err != nil {
 		return setup.AutoFound{}, err
 	}
-	f, err := r.Existing(tguser.Prioritise(ctx), channel)
+	if ctx, err = a.pin(ctx, channel); err != nil {
+		return setup.AutoFound{}, err
+	}
+	f, err := r.Existing(ctx, channel)
 	return foundOf(f), err
 }
 
@@ -248,7 +263,13 @@ func (a *autoSetup) Create(ctx context.Context, o setup.AutoCreate, progress fun
 	if err != nil {
 		return setup.AutoFound{}, err
 	}
-	f, err := r.Create(tguser.Prioritise(ctx), tgsetup.CreateOptions{Title: o.Title, Channel: o.Channel, Bots: o.Bots}, progress)
+	if ctx, err = a.pin(ctx, o.Channel); err != nil {
+		return setup.AutoFound{}, err
+	}
+	a.mu.Lock()
+	a.maker = tguser.UserOf(ctx)
+	a.mu.Unlock()
+	f, err := r.Create(ctx, tgsetup.CreateOptions{Title: o.Title, Channel: o.Channel, Bots: o.Bots}, progress)
 	return foundOf(f), err
 }
 
@@ -257,6 +278,9 @@ func (a *autoSetup) Reuse(ctx context.Context, o setup.AutoReuse, progress func(
 	if err != nil {
 		return setup.AutoFound{}, err
 	}
+	a.mu.Lock()
+	ctx = tguser.WithUser(ctx, a.maker)
+	a.mu.Unlock()
 	f, err := r.Reuse(tguser.Prioritise(ctx), tgsetup.ReuseOptions{
 		ChannelID: o.ChannelID, Title: o.Title, Tokens: o.Tokens, Bots: o.Bots, Usernames: o.Usernames,
 	}, progress)

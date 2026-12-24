@@ -16,6 +16,7 @@ import (
 	"github.com/Aryan-mor/kino/internal/config"
 	"github.com/Aryan-mor/kino/internal/panel"
 	"github.com/Aryan-mor/kino/internal/setup"
+	"github.com/Aryan-mor/kino/internal/share"
 	"github.com/Aryan-mor/kino/internal/tgpool"
 	"github.com/Aryan-mor/kino/internal/tgsetup"
 	"github.com/Aryan-mor/kino/internal/tguser"
@@ -33,6 +34,8 @@ type panelJobs struct {
 	result  any
 	owned   any
 	draft   *tgsetup.Found
+	// draftBy is the account that owns the bots of draft.
+	draftBy int64
 }
 
 func (j *panelJobs) view() panel.JobView {
@@ -137,10 +140,16 @@ func (j *panelJobs) mirrorCreate(cat *catalog.Catalog, pool *tgpool.Pool, users 
 }
 
 func (j *panelJobs) botCreate(users *tguser.Manager, envPath string, main int64) func(*http.Request, string, map[string]any) (any, error) {
-	return func(_ *http.Request, action string, body map[string]any) (any, error) {
-		if users == nil {
+	if users == nil {
+		return func(*http.Request, string, map[string]any) (any, error) {
 			return nil, errors.New("sign in a Telegram account first")
 		}
+	}
+	return j.botActions(users, envPath, main)
+}
+
+func (j *panelJobs) botActions(users botAccounts, envPath string, main int64) func(*http.Request, string, map[string]any) (any, error) {
+	return func(_ *http.Request, action string, body map[string]any) (any, error) {
 		switch action {
 		case "create":
 			count := int(number(body["count"]))
@@ -148,6 +157,10 @@ func (j *panelJobs) botCreate(users *tguser.Manager, envPath string, main int64)
 				return nil, errors.New("choose between 1 and 3 bots")
 			}
 			return nil, j.start(func(ctx context.Context, progress panel.Step) (any, error) {
+				ctx, err := share.Pin(ctx, users, strconv.FormatInt(main, 10))
+				if err != nil {
+					return nil, err
+				}
 				runner := &tgsetup.Runner{S: users, Pause: 4 * time.Second}
 				found, err := runner.Create(ctx, tgsetup.CreateOptions{
 					Title: "Jellyfin library", Channel: strconv.FormatInt(main, 10), Bots: count,
@@ -162,7 +175,7 @@ func (j *panelJobs) botCreate(users *tguser.Manager, envPath string, main int64)
 				}
 				if len(found.Owned) > 0 {
 					j.mu.Lock()
-					j.draft = &found
+					j.draft, j.draftBy = &found, tguser.UserOf(ctx)
 					j.mu.Unlock()
 					return map[string]any{"owned": ownedView(found.Owned), "kept": found.Bots, "restart": len(found.Tokens) > 0}, err
 				}
@@ -184,7 +197,7 @@ func (j *panelJobs) botCreate(users *tguser.Manager, envPath string, main int64)
 				j.mu.Unlock()
 				return nil, errors.New("there are no bots to choose from")
 			}
-			draft := *j.draft
+			draft, owner := *j.draft, j.draftBy
 			allowed := map[string]bool{}
 			for _, b := range draft.Owned {
 				allowed[strings.ToLower(b.Username)] = true
@@ -209,7 +222,7 @@ func (j *panelJobs) botCreate(users *tguser.Manager, envPath string, main int64)
 			}
 			return nil, j.start(func(ctx context.Context, progress panel.Step) (any, error) {
 				runner := &tgsetup.Runner{S: users, Pause: 4 * time.Second}
-				found, err := runner.Reuse(ctx, tgsetup.ReuseOptions{
+				found, err := runner.Reuse(tguser.WithUser(ctx, owner), tgsetup.ReuseOptions{
 					ChannelID: draft.ChannelID, Title: draft.Title, Tokens: draft.Tokens, Bots: draft.Bots, Usernames: chosen,
 				}, func(text, state string) { progress(text, state) })
 				if len(found.Tokens) > 0 {
@@ -242,7 +255,11 @@ func ownedView(owned []tgsetup.OwnedBot) []map[string]any {
 	return out
 }
 
-func createMirror(ctx context.Context, cat *catalog.Catalog, pool *tgpool.Pool, users *tguser.Manager, envPath string, main int64, title string, public bool, preferred string, kinds []string, fresh bool, progress panel.Step) (any, error) {
+func createMirror(ctx context.Context, cat *catalog.Catalog, pool *tgpool.Pool, users botAccounts, envPath string, main int64, title string, public bool, preferred string, kinds []string, fresh bool, progress panel.Step) (any, error) {
+	ctx, err := share.Pin(ctx, users, strconv.FormatInt(main, 10))
+	if err != nil {
+		return nil, err
+	}
 	progress("Creating the channel", "wait")
 	val, err := users.Run(ctx, func(ctx context.Context, api *tg.Client) (any, error) {
 		return tgsetup.CreateChannel(ctx, api, title, "")
@@ -262,7 +279,8 @@ func createMirror(ctx context.Context, cat *catalog.Catalog, pool *tgpool.Pool, 
 			return
 		}
 		progress("Removing the unfinished channel", "wait")
-		dctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		// Only the account that made the channel can remove it, and the job may be out of time.
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
 		if _, err := users.Run(dctx, func(ctx context.Context, api *tg.Client) (any, error) {
 			return nil, tgsetup.DeleteChannel(ctx, api, created.ID, created.AccessHash)
@@ -359,7 +377,7 @@ func createMirror(ctx context.Context, cat *catalog.Catalog, pool *tgpool.Pool, 
 	return result, nil
 }
 
-func resolveCreated(ctx context.Context, users *tguser.Manager, id int64) (tgsetup.Created, error) {
+func resolveCreated(ctx context.Context, users botAccounts, id int64) (tgsetup.Created, error) {
 	val, err := users.Run(ctx, func(ctx context.Context, api *tg.Client) (any, error) {
 		ch, err := tguser.ResolveChannelInput(ctx, api, strconv.FormatInt(id, 10))
 		if err != nil {
@@ -402,19 +420,7 @@ func mirrorVisibility(r *http.Request, cat *catalog.Catalog, users *tguser.Manag
 		// name and break every link people already have.
 		return map[string]any{"ok": true, "username": current.Username, "link": mirrorLink(current.Username)}, nil
 	}
-	var name string
-	_, err = users.Run(tguser.Prioritise(r.Context()), func(ctx context.Context, api *tg.Client) (any, error) {
-		ch, err := tguser.ResolveChannelInput(ctx, api, strconv.FormatInt(current.ChannelID, 10))
-		if err != nil {
-			return nil, err
-		}
-		if !public {
-			return nil, tgsetup.ClearUsername(ctx, api, ch.ID, ch.AccessHash)
-		}
-		got, err := tgsetup.SetPublicUsername(ctx, api, ch.ID, ch.AccessHash, "", current.Title)
-		name = got
-		return nil, err
-	})
+	name, err := setMirrorPublic(tguser.Prioritise(r.Context()), users, current, public)
 	if err != nil {
 		return nil, err
 	}
@@ -422,6 +428,29 @@ func mirrorVisibility(r *http.Request, cat *catalog.Catalog, users *tguser.Manag
 		return nil, err
 	}
 	return map[string]any{"ok": true, "username": name, "link": mirrorLink(name)}, nil
+}
+
+// setMirrorPublic gives a mirror a public name, or takes its name away. It returns the new name.
+func setMirrorPublic(ctx context.Context, users botAccounts, m catalog.Mirror, public bool) (string, error) {
+	channel := strconv.FormatInt(m.ChannelID, 10)
+	ctx, err := share.Pin(ctx, users, channel)
+	if err != nil {
+		return "", err
+	}
+	name, err := users.Run(ctx, func(ctx context.Context, api *tg.Client) (any, error) {
+		ch, err := tguser.ResolveChannelInput(ctx, api, channel)
+		if err != nil {
+			return "", err
+		}
+		if !public {
+			return "", tgsetup.ClearUsername(ctx, api, ch.ID, ch.AccessHash)
+		}
+		return tgsetup.SetPublicUsername(ctx, api, ch.ID, ch.AccessHash, "", m.Title)
+	})
+	if err != nil {
+		return "", err
+	}
+	return name.(string), nil
 }
 
 func mirrorLink(username string) string {
@@ -436,7 +465,10 @@ func mirrorAdmin(r *http.Request, pool *tgpool.Pool, users *tguser.Manager, body
 		return nil, errors.New("sign in a Telegram account first")
 	}
 	channel, _ := body["channel"].(string)
-	ctx := tguser.Prioritise(r.Context())
+	ctx, err := share.Pin(tguser.Prioritise(r.Context()), users, channel)
+	if err != nil {
+		return nil, err
+	}
 	val, err := users.Run(ctx, func(ctx context.Context, api *tg.Client) (any, error) {
 		ch, err := tguser.ResolveChannelInput(ctx, api, channel)
 		if err != nil {
@@ -470,10 +502,10 @@ func poolBotName(pool *tgpool.Pool, id int64) (string, error) {
 	return "", errors.New("that bot is not listed")
 }
 
-// promoteAllBots makes every connected bot of the pool an admin of the channel, with the account that
-// is signed in. The bots then share the copies. A bot that cannot be promoted is reported but does
-// not stop the others, as long as one of them is an admin.
-func promoteAllBots(ctx context.Context, users *tguser.Manager, pool *tgpool.Pool, ch tgsetup.Created, progress panel.Step) error {
+// promoteAllBots makes every connected bot of the pool an admin of the channel. ch holds the access
+// hash of one account, so ctx must be pinned to it. The bots then share the copies. A bot that cannot
+// be promoted is reported but does not stop the others, as long as one of them is an admin.
+func promoteAllBots(ctx context.Context, users botAccounts, pool *tgpool.Pool, ch tgsetup.Created, progress panel.Step) error {
 	var names []string
 	for _, st := range pool.Statuses() {
 		if name := strings.TrimPrefix(st.Username, "@"); st.Ready && name != "" {
@@ -486,8 +518,8 @@ func promoteAllBots(ctx context.Context, users *tguser.Manager, pool *tgpool.Poo
 	return promoteBots(ctx, users, pool, names, ch, progress)
 }
 
-// promoteBots makes the named bots admins of the channel.
-func promoteBots(ctx context.Context, users *tguser.Manager, pool *tgpool.Pool, names []string, ch tgsetup.Created, progress panel.Step) error {
+// promoteBots makes the named bots admins of the channel. ctx must be pinned like for promoteAllBots.
+func promoteBots(ctx context.Context, users botAccounts, pool *tgpool.Pool, names []string, ch tgsetup.Created, progress panel.Step) error {
 	var failed []string
 	for _, name := range names {
 		if progress != nil {

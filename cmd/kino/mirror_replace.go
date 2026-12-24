@@ -2,23 +2,24 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/gotd/td/tg"
 
 	"github.com/Aryan-mor/kino/internal/catalog"
+	"github.com/Aryan-mor/kino/internal/share"
 	"github.com/Aryan-mor/kino/internal/tgpool"
 	"github.com/Aryan-mor/kino/internal/tgsetup"
-	"github.com/Aryan-mor/kino/internal/tguser"
 )
 
 // replaceBannedMirror creates a channel with the same bot and the same parts, and points the
 // mirror at it. A public mirror gets a new public name. The library is copied to the new channel.
-func replaceBannedMirror(ctx context.Context, cat *catalog.Catalog, pool *tgpool.Pool, users *tguser.Manager, m catalog.Mirror, log *slog.Logger) error {
-	if users == nil {
-		return errors.New("sign in a Telegram account before a banned mirror can be replaced")
+func replaceBannedMirror(ctx context.Context, cat *catalog.Catalog, pool *tgpool.Pool, users botAccounts, main int64, m catalog.Mirror, log *slog.Logger) error {
+	ctx, err := share.Pin(ctx, users, strconv.FormatInt(main, 10))
+	if err != nil {
+		return err
 	}
 	title := m.Title
 	if title == "" {
@@ -36,7 +37,7 @@ func replaceBannedMirror(ctx context.Context, cat *catalog.Catalog, pool *tgpool
 		if saved {
 			return
 		}
-		dctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
 		_, _ = users.Run(dctx, func(ctx context.Context, api *tg.Client) (any, error) {
 			return nil, tgsetup.DeleteChannel(ctx, api, ch.ID, ch.AccessHash)

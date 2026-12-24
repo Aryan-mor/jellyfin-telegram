@@ -82,8 +82,12 @@ func ParseChannelRef(input string) (id int64, username string, err error) {
 		return n, "", nil
 	}
 	if reNumeric.MatchString(s) {
-		s = strings.TrimPrefix(strings.TrimPrefix(s, "-"), "100")
-		n, perr := strconv.ParseInt(s, 10, 64)
+		digits, minus := strings.CutPrefix(s, "-")
+		// A bare id can start with 100 too, but it is shorter than one that lost only its minus.
+		if minus || len(digits) >= len("1001234567890") {
+			digits = strings.TrimPrefix(digits, "100")
+		}
+		n, perr := strconv.ParseInt(digits, 10, 64)
 		if perr != nil || n <= 0 {
 			return 0, "", errors.New("the id must look like -1001234567890")
 		}

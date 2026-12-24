@@ -44,6 +44,7 @@ import (
 	"github.com/Aryan-mor/kino/internal/panel"
 	"github.com/Aryan-mor/kino/internal/seerr"
 	"github.com/Aryan-mor/kino/internal/setup"
+	"github.com/Aryan-mor/kino/internal/share"
 	"github.com/Aryan-mor/kino/internal/sign"
 	"github.com/Aryan-mor/kino/internal/subarchive"
 	"github.com/Aryan-mor/kino/internal/subtitles"
@@ -407,7 +408,7 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 			if users == nil {
 				return errors.New("sign in a Telegram account before a banned mirror can be replaced")
 			}
-			return replaceBannedMirror(ctx, cat, pool, users, m, log)
+			return replaceBannedMirror(ctx, cat, pool, users, cfg.ChannelID, m, log)
 		},
 	}).Run(ctx)
 	if g := hub.Get(); g != nil {
@@ -1763,8 +1764,16 @@ func muteMirror(ctx context.Context, users *tguser.Manager, channelID int64) err
 	if users == nil || !users.SignedIn() {
 		return nil
 	}
-	_, err := users.Run(ctx, func(ctx context.Context, api *tg.Client) (any, error) {
-		ch, err := tguser.ResolveChannelInput(ctx, api, "-100"+strconv.FormatInt(channelID, 10))
+	return muteChannel(ctx, users, "-100"+strconv.FormatInt(channelID, 10))
+}
+
+func muteChannel(ctx context.Context, users botAccounts, channel string) error {
+	ctx, err := share.Pin(ctx, users, channel)
+	if err != nil {
+		return err
+	}
+	_, err = users.Run(ctx, func(ctx context.Context, api *tg.Client) (any, error) {
+		ch, err := tguser.ResolveChannelInput(ctx, api, channel)
 		if err != nil {
 			return nil, err
 		}

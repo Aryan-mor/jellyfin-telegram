@@ -15,6 +15,7 @@ import (
 	"github.com/Aryan-mor/kino/internal/config"
 	"github.com/Aryan-mor/kino/internal/mirror"
 	"github.com/Aryan-mor/kino/internal/setup"
+	"github.com/Aryan-mor/kino/internal/share"
 	"github.com/Aryan-mor/kino/internal/tgpool"
 	"github.com/Aryan-mor/kino/internal/tgsetup"
 	"github.com/Aryan-mor/kino/internal/tguser"
@@ -92,6 +93,10 @@ func attachExistingMirror(ctx context.Context, cat *catalog.Catalog, pool *tgpoo
 	}
 	if channelID != 0 && channelID == main {
 		return errors.New("that is the main channel")
+	}
+	ctx, err = share.Pin(ctx, users, raw)
+	if err != nil {
+		return err
 	}
 	val, err := users.Run(ctx, func(ctx context.Context, api *tg.Client) (any, error) {
 		ch, err := tguser.ResolveChannelInput(ctx, api, raw)

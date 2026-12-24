@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Aryan-mor/kino/internal/catalog"
+	"github.com/Aryan-mor/kino/internal/share"
 	"github.com/Aryan-mor/kino/internal/tgpool"
 	"github.com/Aryan-mor/kino/internal/tguser"
 )
@@ -51,9 +54,7 @@ func checkBots(r *http.Request, cat *catalog.Catalog, pool *tgpool.Pool, users *
 		if len(names) > 0 {
 			if users == nil {
 				fixErr = "sign in a Telegram account to add the bots"
-			} else if ch, err := resolveCreated(ctx, users, lookup); err != nil {
-				fixErr = err.Error()
-			} else if err := promoteBots(ctx, users, pool, names, ch, nil); err != nil {
+			} else if err := addMissingBots(ctx, users, pool, names, lookup); err != nil {
 				fixErr = err.Error()
 			}
 			// Telegram needs a moment before a new admin can act.
@@ -91,4 +92,16 @@ func checkBots(r *http.Request, cat *catalog.Catalog, pool *tgpool.Pool, users *
 		out["error"] = fixErr
 	}
 	return out, nil
+}
+
+func addMissingBots(ctx context.Context, users botAccounts, pool *tgpool.Pool, names []string, channel int64) error {
+	ctx, err := share.Pin(ctx, users, strconv.FormatInt(channel, 10))
+	if err != nil {
+		return err
+	}
+	ch, err := resolveCreated(ctx, users, channel)
+	if err != nil {
+		return err
+	}
+	return promoteBots(ctx, users, pool, names, ch, nil)
 }
