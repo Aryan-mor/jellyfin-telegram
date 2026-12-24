@@ -3,7 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +30,18 @@ func indexTalk(pool *tgpool.Pool, users *tguser.Manager, log *slog.Logger) *inde
 	return f
 }
 
+// botMode is a switch in @BotFather that the library bots need. Only the owner of a bot can turn it on.
+type botMode struct {
+	name   string
+	key    string
+	turnOn func(*tgsetup.Runner, context.Context, string) error
+}
+
+var (
+	botTalkMode   = botMode{"bot-to-bot mode", "bot_to_bot:", (*tgsetup.Runner).AllowBotTalk}
+	botInlineMode = botMode{"bot inline mode", "bot_inline:", (*tgsetup.Runner).EnableInline}
+)
+
 // allowBotTalk turns on Bot-to-Bot Communication Mode for the library bots and for the index
 // bots this account owns. A name that is already done is left alone. Failure does not stop
 // the program: the account remains the fallback sender.
@@ -40,7 +55,8 @@ func allowBotTalk(ctx context.Context, pool *tgpool.Pool, users *tguser.Manager,
 			pool.WaitSettled(wait)
 			cancel()
 		}
-		if ctx.Err() != nil {
+		// The accounts connect in the background too. Without one, nobody can ask @BotFather.
+		if !waitForAccount(ctx, users, startupTimeout) {
 			return
 		}
 		names := map[string]bool{}
@@ -52,37 +68,82 @@ func allowBotTalk(ctx context.Context, pool *tgpool.Pool, users *tguser.Manager,
 		for _, name := range extra {
 			addBotName(names, name)
 		}
-		runner := &tgsetup.Runner{S: users}
 		for name := range names {
 			if ctx.Err() != nil {
 				return
 			}
-			key := "bot_to_bot:" + strings.ToLower(name)
-			if cat != nil {
-				have, err := cat.StateValue(ctx, key)
-				if err == nil && (have == "on" || have == "no") {
-					continue
-				}
+			if have, err := cat.StateValue(ctx, botTalkMode.key+name); err == nil && have == "on" {
+				continue
 			}
-			err := runner.AllowBotTalk(ctx, name)
-			switch {
-			case err == nil:
-				if log != nil {
-					log.Info("bot-to-bot mode on", "bot", name)
-				}
-				rememberBotTalk(ctx, cat, key, "on")
-			case errors.Is(err, tgsetup.ErrNotOwner):
-				if log != nil {
-					log.Info("bot-to-bot mode left alone, this account does not own the bot", "bot", name)
-				}
-				rememberBotTalk(ctx, cat, key, "no")
-			default:
-				if log != nil {
-					log.Warn("bot-to-bot mode", "bot", name, "err", err)
-				}
-			}
+			botTalkMode.enable(ctx, users, cat, name, log)
 		}
 	}()
+}
+
+// botAccounts are the signed-in accounts that may own the bots. *tguser.Manager is one.
+type botAccounts interface {
+	tguser.Runner
+	Views() []tguser.View
+}
+
+// botModeState remembers what is done. *catalog.Catalog is one.
+type botModeState interface {
+	StateValue(ctx context.Context, key string) (string, error)
+	SetStateValue(ctx context.Context, key, value string) error
+}
+
+// enable turns the mode on for one bot and remembers the outcome. A bot that belongs to none of
+// the accounts is not asked about again until another account signs in.
+func (m botMode) enable(ctx context.Context, users botAccounts, state botModeState, bot string, log *slog.Logger) {
+	key := m.key + strings.ToLower(bot)
+	notOurs := "no:" + accountIDs(users)
+	if have, err := state.StateValue(ctx, key); err == nil && have == notOurs {
+		return
+	}
+	err := m.asOwner(ctx, users, bot)
+	switch {
+	case err == nil:
+		log.Info(m.name+" on", "bot", bot)
+		_ = state.SetStateValue(ctx, key, "on")
+	case errors.Is(err, tgsetup.ErrNotOwner):
+		log.Info(m.name+" left alone, no signed-in account owns the bot", "bot", bot)
+		_ = state.SetStateValue(ctx, key, notOurs)
+	default:
+		log.Warn(m.name, "bot", bot, "err", err)
+	}
+}
+
+// asOwner asks every account in turn, because any of them may own the bot. ErrNotOwner means that
+// all of them answered and none does.
+func (m botMode) asOwner(ctx context.Context, users botAccounts, bot string) error {
+	var failed error
+	for _, v := range users.Views() {
+		if !v.Connected {
+			failed = errors.Join(failed, fmt.Errorf("account %d is not connected", v.UserID))
+			continue
+		}
+		runner := &tgsetup.Runner{S: tguser.Account{Of: users, ID: v.UserID}}
+		err := m.turnOn(runner, ctx, bot)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, tgsetup.ErrNotOwner) {
+			failed = errors.Join(failed, err)
+		}
+	}
+	if failed != nil {
+		return failed
+	}
+	return tgsetup.ErrNotOwner
+}
+
+func accountIDs(users botAccounts) string {
+	var ids []string
+	for _, v := range users.Views() {
+		ids = append(ids, strconv.FormatInt(v.UserID, 10))
+	}
+	slices.Sort(ids)
+	return strings.Join(ids, ",")
 }
 
 func addBotName(names map[string]bool, raw string) {
@@ -90,13 +151,6 @@ func addBotName(names map[string]bool, raw string) {
 	if name != "" {
 		names[strings.ToLower(name)] = true
 	}
-}
-
-func rememberBotTalk(ctx context.Context, cat *catalog.Catalog, key, value string) {
-	if cat == nil {
-		return
-	}
-	_ = cat.SetStateValue(ctx, key, value)
 }
 
 // allowBotInline turns on inline mode (/setinline via @BotFather) for any library bot that does
@@ -115,7 +169,6 @@ func allowBotInline(ctx context.Context, pool *tgpool.Pool, users *tguser.Manage
 		if !waitForAccount(ctx, users, 30*time.Second) {
 			return
 		}
-		runner := &tgsetup.Runner{S: users}
 		for _, st := range pool.Statuses() {
 			if ctx.Err() != nil {
 				return
@@ -124,17 +177,11 @@ func allowBotInline(ctx context.Context, pool *tgpool.Pool, users *tguser.Manage
 			if name == "" || !st.Ready {
 				continue
 			}
-			key := "bot_inline:" + strings.ToLower(name)
 			if st.InlineReady {
-				rememberBotTalk(ctx, cat, key, "on")
+				_ = cat.SetStateValue(ctx, botInlineMode.key+strings.ToLower(name), "on")
 				continue
 			}
-			if cat != nil {
-				if have, err := cat.StateValue(ctx, key); err == nil && have == "no" {
-					continue
-				}
-			}
-			enableInlineForBot(ctx, runner, cat, name, log)
+			botInlineMode.enable(ctx, users, cat, name, log)
 		}
 	}()
 }
@@ -163,32 +210,6 @@ func waitForAccount(ctx context.Context, users *tguser.Manager, limit time.Durat
 			if users.HasAccount() {
 				return true
 			}
-		}
-	}
-}
-
-// enableInlineForBot calls @BotFather /setinline for one bot and logs the outcome gracefully.
-func enableInlineForBot(ctx context.Context, runner *tgsetup.Runner, cat *catalog.Catalog, username string, log *slog.Logger) {
-	name := strings.TrimPrefix(strings.TrimSpace(username), "@")
-	if name == "" || runner == nil {
-		return
-	}
-	key := "bot_inline:" + strings.ToLower(name)
-	err := runner.EnableInline(ctx, name)
-	switch {
-	case err == nil:
-		if log != nil {
-			log.Info("bot inline mode on", "bot", name)
-		}
-		rememberBotTalk(ctx, cat, key, "on")
-	case errors.Is(err, tgsetup.ErrNotOwner):
-		if log != nil {
-			log.Info("bot inline mode left alone, this account does not own the bot", "bot", name)
-		}
-		rememberBotTalk(ctx, cat, key, "no")
-	default:
-		if log != nil {
-			log.Warn("bot inline mode", "bot", name, "err", err)
 		}
 	}
 }

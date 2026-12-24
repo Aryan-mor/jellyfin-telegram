@@ -662,9 +662,8 @@ func settingsPanel(envPath, dataDir string, wizard *setup.Wizard, pool *tgpool.P
 			go func() {
 				bctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 				defer cancel()
-				runner := &tgsetup.Runner{S: users}
 				for _, name := range usernames {
-					enableInlineForBot(bctx, runner, cat, name, log)
+					botInlineMode.enable(bctx, users, cat, strings.TrimPrefix(name, "@"), log)
 				}
 			}()
 		},

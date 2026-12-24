@@ -53,3 +53,15 @@ export const renderWithQueries = (screen: ReactElement) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}>{screen}</QueryClientProvider>);
 };
+
+/** Checkboxes measure themselves, and the made-up window of the tests cannot. */
+export const fakeResizeObserver = () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    },
+  );
+};

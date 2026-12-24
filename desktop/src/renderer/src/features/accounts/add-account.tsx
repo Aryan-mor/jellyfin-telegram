@@ -4,15 +4,18 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useRefreshState } from "@/features/service/queries";
 import { write } from "@/lib/service";
+import type { SignedIn } from "./login-form";
 import { LoginForm } from "./login-form";
 
 interface AddAccountProps {
   label: string;
   path: "/panel/accounts/login" | "/panel/share/login";
+  /** Called with an account that signed in and can use the channel. */
+  onSignedIn?: (account: SignedIn) => void;
 }
 
 /** A button that signs a Telegram account in. */
-export const AddAccount = ({ label, path }: AddAccountProps) => {
+export const AddAccount = ({ label, path, onSignedIn }: AddAccountProps) => {
   const refresh = useRefreshState();
   const [open, setOpen] = useState(false);
   return (
@@ -41,10 +44,12 @@ export const AddAccount = ({ label, path }: AddAccountProps) => {
           </DialogHeader>
           <LoginForm
             path={path}
-            onDone={(warning) => {
+            onDone={(account) => {
               setOpen(false);
-              if (warning !== "") {
-                toast.error(warning);
+              if (account.warning === "") {
+                onSignedIn?.(account);
+              } else {
+                toast.error(account.warning);
               }
               void refresh();
             }}

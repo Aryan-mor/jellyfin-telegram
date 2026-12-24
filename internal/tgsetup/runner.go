@@ -171,7 +171,7 @@ func (r *Runner) Create(ctx context.Context, o CreateOptions, progress Step) (Fo
 		if errors.Is(err, ErrTooManyBots) {
 			progress(making, "bad")
 			progress("Listing the bots you already have", "wait")
-			owned, lerr := r.ownedBots(ctx)
+			owned, lerr := r.Owned(ctx)
 			if lerr != nil || len(owned) == 0 {
 				progress("Listing the bots you already have", "bad")
 				if lerr != nil {
@@ -451,7 +451,8 @@ func (r *Runner) revoke(ctx context.Context, username string, progress Step) (Bo
 	return val.(Bot), nil
 }
 
-func (r *Runner) ownedBots(ctx context.Context) ([]OwnedBot, error) {
+// Owned lists the bots of the account. It returns ErrNotOwner when there are none.
+func (r *Runner) Owned(ctx context.Context) ([]OwnedBot, error) {
 	val, err := r.S.Run(ctx, func(ctx context.Context, api *tg.Client) (any, error) {
 		chat, err := newBotFatherChat(ctx, api)
 		if err != nil {

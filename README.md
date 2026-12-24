@@ -456,12 +456,16 @@ because only it can let others in. It stays the owner.
 the bots are made again.
 
 1. Do not sign out. Press **Sign in the other account**. It joins the channel and becomes an admin by itself.
-2. Press **Switch to this account**. Kino makes the new bots, and the old account adds them to the channel and
-   the mirrors. If this fails, the old bots stay in use and you can press it again.
+2. The next step opens by itself. Pick bots this account already has, and Kino makes the missing ones. The old
+   account adds them to the channel and the mirrors. A bot you pick gets a new token, so pick only bots that
+   nothing else uses. If this fails, the old bots stay in use and you can try again.
 3. Restart, then sign out the old account under **Accounts**.
 
 The new account is not added to the Home videos channel, because that one is personal. Its bots are, so the
 videos still play. The old bots stay admins of the channel. Moving back uses them again.
+
+If you signed out the old account too early, press **Sign in the other account** and sign it in again. Then press
+**Switch to this account** beside the new one.
 
 **Let someone else run their own Kino on this channel.** Send them the invite link. When they have joined, press
 **Give access**. In the setup of their Kino they choose **I already have a channel** and paste the channel

@@ -116,6 +116,22 @@ func UserOf(ctx context.Context) int64 {
 	return id
 }
 
+// Runner runs calls on a signed-in account. *Manager is one.
+type Runner interface {
+	Run(ctx context.Context, fn func(context.Context, *tg.Client) (any, error)) (any, error)
+}
+
+// Account is one of the signed-in accounts as a session of its own.
+type Account struct {
+	Of Runner
+	ID int64
+}
+
+// Run runs fn on this account and on no other.
+func (a Account) Run(ctx context.Context, fn func(context.Context, *tg.Client) (any, error)) (any, error) {
+	return a.Of.Run(WithUser(ctx, a.ID), fn)
+}
+
 func (m *Manager) pick(ctx context.Context) (*live, error) {
 	id := UserOf(ctx)
 	if id == 0 {

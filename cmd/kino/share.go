@@ -61,24 +61,33 @@ func (s *libraryShare) do(r *http.Request, action string, body map[string]any) (
 		if phone == "" {
 			return s.login(r, "login", body)
 		}
-		if err := s.service.Ready(ctx); err != nil {
-			return nil, err
-		}
 		return s.users.BeginGuestLogin(ctx, phone, s.service.Welcome)
+	case "own-bots":
+		bots, err := s.service.OwnBots(ctx, int64(number(body["user_id"])))
+		return map[string]any{"bots": bots}, err
 	case "switch":
-		return nil, s.startSwitch(int64(number(body["user_id"])), int(number(body["bots"])))
+		var chosen []string
+		if list, sent := body["reuse"]; sent {
+			var err error
+			if chosen, err = stringList(list); err != nil {
+				return nil, err
+			}
+		}
+		return nil, s.startSwitch(share.Move{
+			To: int64(number(body["user_id"])), Bots: int(number(body["bots"])), Reuse: chosen,
+		})
 	default:
 		return nil, errors.New("unknown action")
 	}
 }
 
-func (s *libraryShare) startSwitch(to int64, bots int) error {
+func (s *libraryShare) startSwitch(move share.Move) error {
 	return s.jobs.start(func(ctx context.Context, progress panel.Step) (any, error) {
 		others, err := s.otherChannels(ctx)
 		if err != nil {
 			return nil, err
 		}
-		found, err := s.service.Switch(ctx, to, bots, others, tgsetup.Step(progress))
+		found, err := s.service.Switch(ctx, move, others, tgsetup.Step(progress))
 		if err != nil {
 			return nil, err
 		}

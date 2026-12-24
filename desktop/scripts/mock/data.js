@@ -142,7 +142,7 @@ const signIn = ({ phone, code, password, cancel, resend }) => {
     admin: true,
     max_bytes: 2_000_000_000,
   });
-  return { step: "done" };
+  return { step: "done", user_id: id };
 };
 
 /** What `/panel/state` answers. Some requests change it. */
@@ -679,6 +679,12 @@ export const changes = {
     members.find((member) => member.user_id === user_id).partner = true;
     return { ok: true };
   },
+  "/panel/share/own-bots": () => ({
+    bots: [
+      { username: "sample_spare_bot", name: "Spare", in_channel: false },
+      { username: "sample_ready_bot", name: "Ready", in_channel: true },
+    ],
+  }),
   "/panel/share/switch": () =>
     startJob(["Both accounts are in the channel", "Making the bots", "The bots are admins"], () => {
       state.bots = [4, 5].map((id) => bot(id, `sample_new_bot_${id}`, { connected: false }));

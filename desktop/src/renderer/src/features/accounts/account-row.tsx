@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { accountName } from "@/features/service/names";
 import { useRefreshState } from "@/features/service/queries";
 import type { TelegramAccount } from "@/features/service/schema";
+import { useService } from "@/features/service/use-service";
 import { useAction } from "@/hooks/use-action";
 import { fileSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
@@ -26,15 +27,21 @@ const Upload = ({ done, total }: { done: number; total: number }) => {
 
 export const AccountRow = ({ account }: { account: TelegramAccount }) => {
   const refresh = useRefreshState();
+  const { telegram } = useService();
   const { busy, start } = useAction<"sign-out">();
   const name = accountName(account);
 
   const signOut = async () => {
     const agreed = await confirm({
       title: t("Sign out {{name}}?", { name }),
-      text: t(
-        "The session on this computer is ended. Tools that need an account stop until one is signed in again.",
-      ),
+      text:
+        telegram.length > 1
+          ? t(
+              "If you are moving to another account, first switch to it under Shared library, Advanced. The account that owns the channel has to add the new bots, so it must still be signed in then.",
+            )
+          : t(
+              "The session on this computer is ended. Tools that need an account stop until one is signed in again.",
+            ),
       button: t("Sign out"),
       danger: true,
     });

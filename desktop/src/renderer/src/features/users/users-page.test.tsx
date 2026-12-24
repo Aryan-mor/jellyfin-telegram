@@ -2,7 +2,7 @@ import { cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ConfirmHost } from "@/components/confirm";
-import { fakeService, renderWithQueries } from "@/testing/fake-service";
+import { fakeResizeObserver, fakeService, renderWithQueries } from "@/testing/fake-service";
 import { UsersPage } from "./users-page";
 
 const ADMIN = { id: "a", name: "admin", admin: true, devices: 1 };
@@ -32,17 +32,7 @@ const show = (answers: Parameters<typeof fakeService>[0] = {}, standalone = true
   return { changes };
 };
 
-beforeEach(() => {
-  // A checkbox in a form measures itself, which jsdom cannot do.
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe = vi.fn();
-      unobserve = vi.fn();
-      disconnect = vi.fn();
-    },
-  );
-});
+beforeEach(fakeResizeObserver);
 
 afterEach(() => {
   cleanup();

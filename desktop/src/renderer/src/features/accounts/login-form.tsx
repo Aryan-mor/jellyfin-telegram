@@ -7,11 +7,20 @@ import { Input } from "@/components/ui/input";
 import { messageOf, useAction } from "@/hooks/use-action";
 import { t } from "@/lib/i18n";
 import { ask, write } from "@/lib/service";
-import { text } from "@/lib/service-schema";
+import { flag, number, text } from "@/lib/service-schema";
 
 type Step = "code" | "password" | "phone";
 
-const answerSchema = z.object({ step: text, note: text, warning: text });
+const answerSchema = z.object({
+  step: text,
+  note: text,
+  warning: text,
+  userId: number,
+  owner: flag,
+});
+
+/** The last answer of a sign-in. The owner is known only where the service lets an account in. */
+export type SignedIn = Pick<z.infer<typeof answerSchema>, "warning" | "userId" | "owner">;
 
 const isNextStep = (step: string): step is "code" | "password" =>
   step === "code" || step === "password";
@@ -56,7 +65,7 @@ interface LoginFormProps {
   /** The service can send the code again by text message. */
   canResend?: boolean;
   /** The warning says why a signed-in account cannot use the channel yet. Mostly it is empty. */
-  onDone: (warning: string) => void;
+  onDone: (answer: SignedIn) => void;
 }
 
 /** Signs in to Telegram: the phone number, the code, and the password when there is one. */
@@ -89,7 +98,7 @@ export const LoginForm = ({ path, api, canResend = false, onDone }: LoginFormPro
         setProblem(answer.warning);
         return;
       }
-      onDone(answer.warning);
+      onDone(answer);
     } catch (error) {
       setProblem(messageOf(error));
     }

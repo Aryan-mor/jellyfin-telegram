@@ -30,7 +30,7 @@ var errNoHost = errors.New("sign in with the Telegram account that owns the chan
 
 // Accounts are the signed-in Telegram accounts. *tguser.Manager is one.
 type Accounts interface {
-	Run(ctx context.Context, fn func(context.Context, *tg.Client) (any, error)) (any, error)
+	tguser.Runner
 	Views() []tguser.View
 }
 
@@ -58,17 +58,9 @@ type Invitation struct {
 	Channel string `json:"channel"`
 }
 
-// account is one of the accounts as a session of its own.
-type account struct {
-	accounts Accounts
-	id       int64
-}
+type account struct{ tguser.Account }
 
-func (a account) Run(ctx context.Context, fn func(context.Context, *tg.Client) (any, error)) (any, error) {
-	return a.accounts.Run(tguser.WithUser(ctx, a.id), fn)
-}
-
-func (s *Service) as(id int64) account { return account{s.Accounts, id} }
+func (s *Service) as(id int64) account { return account{tguser.Account{Of: s.Accounts, ID: id}} }
 
 // inChannel runs fn with the channel as that account sees it.
 func (a account) inChannel(ctx context.Context, channel int64, fn func(context.Context, *tg.Client, *tg.Channel) error) error {
@@ -98,7 +90,7 @@ func (s *Service) host(ctx context.Context, guest int64) (account, error) {
 			return err
 		})
 		failed = errors.Join(failed, err)
-		if has > bestRole || (has == bestRole && best.id == guest) {
+		if has > bestRole || (has == bestRole && best.ID == guest) {
 			best, bestRole = candidate, has
 		}
 	}
@@ -109,12 +101,6 @@ func (s *Service) host(ctx context.Context, guest int64) (account, error) {
 		return account{}, failed
 	}
 	return account{}, errNoHost
-}
-
-// Ready reports why nobody here can share the channel, or nil.
-func (s *Service) Ready(ctx context.Context) error {
-	_, err := s.host(ctx, 0)
-	return err
 }
 
 // Invite makes a link for one person.
@@ -180,14 +166,32 @@ func (a account) promote(ctx context.Context, channel int64, usernames []string)
 }
 
 // Welcome takes an account that is just signing in into the library channel. api is its connection.
-func (s *Service) Welcome(ctx context.Context, api *tg.Client, userID int64) error {
+// An account that already has the rights needs nobody, so the owner can always sign in again.
+// It reports whether the account is that owner.
+func (s *Service) Welcome(ctx context.Context, api *tg.Client, userID int64) (bool, error) {
 	// The sign-in has a time limit, so this must not queue behind the background work.
 	ctx = tguser.Prioritise(ctx)
+	if has := s.roleOf(ctx, api); has != roleNone {
+		return has == roleOwner, nil
+	}
 	host, err := s.host(ctx, userID)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return host.letIn(ctx, s.Main, userID, func(link string) error { return join(ctx, api, link) })
+	return false, host.letIn(ctx, s.Main, userID, func(link string) error { return join(ctx, api, link) })
+}
+
+// roleOf reads the role of an account that is not in Accounts yet. One that cannot be read is none.
+func (s *Service) roleOf(ctx context.Context, api *tg.Client) role {
+	ch, err := tguser.ResolveChannelInput(ctx, api, strconv.FormatInt(s.Main, 10))
+	if err != nil {
+		return roleNone
+	}
+	has, err := ownRole(ctx, api, ch)
+	if err != nil {
+		return roleNone
+	}
+	return has
 }
 
 func (a account) letIn(ctx context.Context, channel, userID int64, join func(link string) error) error {
@@ -207,21 +211,67 @@ func (a account) letIn(ctx context.Context, channel, userID int64, join func(lin
 	})
 }
 
-// Switch prepares everything the installation needs to run on the account to: its bots, made admins
+// OwnBot is a bot of an account that may move in.
+type OwnBot struct {
+	Username string `json:"username"`
+	Name     string `json:"name"`
+	// InChannel is a bot that is already an admin of the library channel. A switch always takes it.
+	InChannel bool `json:"in_channel"`
+}
+
+// OwnBots lists the bots an account already has.
+func (s *Service) OwnBots(ctx context.Context, userID int64) ([]OwnBot, error) {
+	out := []OwnBot{}
+	member := s.as(userID)
+	owned, err := (&tgsetup.Runner{S: member}).Owned(ctx)
+	if errors.Is(err, tgsetup.ErrNotOwner) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	inChannel := map[string]bool{}
+	err = member.inChannel(ctx, s.Main, func(ctx context.Context, api *tg.Client, ch *tg.Channel) error {
+		admins, err := tgsetup.BotAdmins(ctx, api, ch.ID, ch.AccessHash)
+		for _, bot := range admins {
+			inChannel[strings.ToLower(bot.Username)] = true
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, bot := range owned {
+		out = append(out, OwnBot{Username: bot.Username, Name: bot.Name, InChannel: inChannel[strings.ToLower(bot.Username)]})
+	}
+	return out, nil
+}
+
+// Move is what a switch should do.
+type Move struct {
+	// To is the account the installation moves to.
+	To int64
+	// Bots is how many bots there should be at the end.
+	Bots int
+	// Reuse are bots of that account to take. Each gets a new token, so nothing else can use it.
+	Reuse []string
+}
+
+// Switch prepares everything the installation needs to run on another account: its bots, made admins
 // of the main channel by the account that shares it, and the same in the other channels. It returns
 // the bots only when there are enough of them, so the caller can replace the old ones.
 //
 // The bots are made admins by the old account, because Telegram does not let a new admin add others.
-func (s *Service) Switch(ctx context.Context, to int64, bots int, others []Channel, progress tgsetup.Step) (tgsetup.Found, error) {
-	if bots < MinBots || bots > tgsetup.MaxBots {
+func (s *Service) Switch(ctx context.Context, move Move, others []Channel, progress tgsetup.Step) (tgsetup.Found, error) {
+	if move.Bots < MinBots || move.Bots > tgsetup.MaxBots {
 		return tgsetup.Found{}, fmt.Errorf("choose between %d and %d bots", MinBots, tgsetup.MaxBots)
 	}
 	progress("Checking both accounts", "wait")
-	host, err := s.host(ctx, to)
+	host, err := s.host(ctx, move.To)
 	if err != nil {
 		return tgsetup.Found{}, err
 	}
-	found, err := s.botsOf(ctx, to, host, bots, progress)
+	found, err := s.botsOf(ctx, move, host, progress)
 	if err != nil {
 		return tgsetup.Found{}, err
 	}
@@ -229,7 +279,7 @@ func (s *Service) Switch(ctx context.Context, to int64, bots int, others []Chann
 		// A copy that cannot be prepared does not stop the switch. The library itself works.
 		label := fmt.Sprintf("Preparing %q", ch.Title)
 		progress(label, "wait")
-		if err := s.prepare(ctx, host, to, ch, found.Bots); err != nil {
+		if err := s.prepare(ctx, host, move.To, ch, found.Bots); err != nil {
 			progress(label+": "+err.Error(), "bad")
 			continue
 		}
@@ -239,9 +289,9 @@ func (s *Service) Switch(ctx context.Context, to int64, bots int, others []Chann
 }
 
 // botsOf takes back the bots the account already has in the channel, from an earlier try or an
-// earlier switch, and makes the ones that are missing.
-func (s *Service) botsOf(ctx context.Context, to int64, host account, bots int, progress tgsetup.Step) (tgsetup.Found, error) {
-	runner := &tgsetup.Runner{S: s.as(to), Promoter: host, Pause: s.Pause}
+// earlier switch, then the chosen ones, and makes the ones that are missing.
+func (s *Service) botsOf(ctx context.Context, move Move, host account, progress tgsetup.Step) (tgsetup.Found, error) {
+	runner := &tgsetup.Runner{S: s.as(move.To), Promoter: host, Pause: s.Pause}
 	channel := strconv.FormatInt(s.Main, 10)
 	found, err := runner.Existing(ctx, channel)
 	if err != nil {
@@ -251,7 +301,10 @@ func (s *Service) botsOf(ctx context.Context, to int64, host account, bots int, 
 	if len(found.Bots) > 0 {
 		progress("Already there: @"+strings.Join(found.Bots, " @"), "ok")
 	}
-	missing := bots - len(found.Tokens)
+	if found, err = s.reuse(ctx, runner, host, found, move.Reuse, progress); err != nil {
+		return found, explain(err)
+	}
+	missing := move.Bots - len(found.Tokens)
 	if missing <= 0 {
 		return found, nil
 	}
@@ -262,10 +315,41 @@ func (s *Service) botsOf(ctx context.Context, to int64, host account, bots int, 
 		progress(fmt.Sprintf("%d bots are ready. That is enough to start.", len(found.Tokens)), "ok")
 		err = nil
 	}
-	if tgsetup.IsTooNewAdmin(err) {
-		err = errors.New("Telegram does not let this account add bots yet. Sign in the account that owns the channel too, then try again")
+	return found, explain(err)
+}
+
+// reuse takes the chosen bots. They become admins first: when Telegram refuses that, no token has
+// been replaced yet and the bots still work where they were.
+func (s *Service) reuse(ctx context.Context, runner *tgsetup.Runner, host account, found tgsetup.Found, chosen []string, progress tgsetup.Step) (tgsetup.Found, error) {
+	have := map[string]bool{}
+	for _, bot := range found.Bots {
+		have[strings.ToLower(bot)] = true
 	}
-	return found, err
+	var fresh []string
+	for _, name := range chosen {
+		if !have[strings.ToLower(name)] {
+			fresh = append(fresh, name)
+		}
+	}
+	if len(fresh) == 0 {
+		return found, nil
+	}
+	if len(found.Bots)+len(fresh) > tgsetup.MaxBots {
+		return found, fmt.Errorf("the channel takes at most %d bots of this account, choose fewer", tgsetup.MaxBots)
+	}
+	if err := host.promote(ctx, s.Main, fresh); err != nil {
+		return found, err
+	}
+	return runner.Reuse(ctx, tgsetup.ReuseOptions{
+		ChannelID: s.Main, Title: found.Title, Tokens: found.Tokens, Bots: found.Bots, Usernames: fresh,
+	}, progress)
+}
+
+func explain(err error) error {
+	if tgsetup.IsTooNewAdmin(err) {
+		return errors.New("Telegram does not let this account add bots yet. Sign in the account that owns the channel too, then try again")
+	}
+	return err
 }
 
 // noMoreBots reports that BotFather makes no more bots for now. The ones made before it are ready.
@@ -275,7 +359,7 @@ func noMoreBots(err error) bool {
 }
 
 func (s *Service) prepare(ctx context.Context, host account, to int64, ch Channel, bots []string) error {
-	if !ch.BotsOnly && host.id != to {
+	if !ch.BotsOnly && host.ID != to {
 		err := host.letIn(ctx, ch.ID, to, func(link string) error {
 			_, err := s.as(to).Run(ctx, func(ctx context.Context, api *tg.Client) (any, error) {
 				return nil, join(ctx, api, link)

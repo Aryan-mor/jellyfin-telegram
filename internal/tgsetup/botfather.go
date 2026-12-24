@@ -364,6 +364,9 @@ func ListBots(ctx context.Context, m Menu) ([]OwnedBot, error) {
 		}
 		text, msgID, buttons = t, id, btns
 	}
+	if len(out) == 0 && strings.Contains(strings.ToLower(text), "no bots") {
+		return nil, ErrNotOwner
+	}
 	if len(out) == 0 {
 		return nil, errors.New("@BotFather did not list the bots: " + firstLine(text))
 	}

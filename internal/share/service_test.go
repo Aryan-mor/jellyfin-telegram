@@ -13,6 +13,7 @@ import (
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 
+	"github.com/Aryan-mor/kino/internal/tgsetup"
 	"github.com/Aryan-mor/kino/internal/tguser"
 )
 
@@ -162,6 +163,8 @@ func (c connection) botFather(text string) string {
 	c.asked = ""
 	id, known := c.bots[strings.TrimPrefix(text, "@")]
 	switch {
+	case text == "/mybots":
+		return "Choose a bot: @first_bot @second_bot"
 	case text == "/newbot" && c.maxNew > 0 && c.made == c.maxNew:
 		return "Sorry, too many attempts. Please try again in 36000 seconds."
 	case text == "/newbot":
@@ -268,15 +271,15 @@ func quiet(string, string) {}
 
 func TestANewAccountIsLetInWhileItSignsIn(t *testing.T) {
 	w := newWorld()
-	if err := serviceOn(w, owner).Welcome(t.Context(), w.client(guest), guest); err != nil {
-		t.Fatal(err)
+	if isOwner, err := serviceOn(w, owner).Welcome(t.Context(), w.client(guest), guest); err != nil || isOwner {
+		t.Fatal(isOwner, err)
 	}
 	if w.members[library][guest] != rolePartner {
 		t.Fatalf("the new account has role %v", w.members[library][guest])
 	}
 	// A second try finds everything done.
-	if err := serviceOn(w, owner).Welcome(t.Context(), w.client(guest), guest); err != nil {
-		t.Fatal(err)
+	if isOwner, err := serviceOn(w, owner).Welcome(t.Context(), w.client(guest), guest); err != nil || isOwner {
+		t.Fatal(isOwner, err)
 	}
 }
 
@@ -320,7 +323,7 @@ func TestASwitchTakesTheNewBotsAndLetsTheOldAccountAddThem(t *testing.T) {
 	w.members[library][guest] = rolePartner
 	w.admins[library] = []int64{100, 201, 202}
 	w.fresh = guest
-	found, err := serviceOn(w, guest, owner).Switch(t.Context(), guest, 2, []Channel{
+	found, err := serviceOn(w, guest, owner).Switch(t.Context(), Move{To: guest, Bots: 2}, []Channel{
 		{ID: copies, Title: "Films"}, {ID: videos, Title: "Home videos", BotsOnly: true},
 	}, quiet)
 	if err != nil {
@@ -356,7 +359,7 @@ func TestASwitchMakesTheMissingBots(t *testing.T) {
 				w.members[library][guest] = rolePartner
 				w.admins[library] = nil
 				w.fresh, w.maxNew = guest, tc.maxNew
-				found, err := serviceOn(w, tc.in...).Switch(t.Context(), guest, tc.want, nil, quiet)
+				found, err := serviceOn(w, tc.in...).Switch(t.Context(), Move{To: guest, Bots: tc.want}, nil, quiet)
 				if (err != nil) != tc.fails {
 					t.Fatalf("err = %v", err)
 				}
@@ -372,7 +375,7 @@ func TestASwitchMakesTheMissingBots(t *testing.T) {
 }
 
 func TestASwitchNeedsEnoughBots(t *testing.T) {
-	if _, err := serviceOn(newWorld(), owner).Switch(t.Context(), guest, 1, nil, quiet); err == nil {
+	if _, err := serviceOn(newWorld(), owner).Switch(t.Context(), Move{To: guest, Bots: 1}, nil, quiet); err == nil {
 		t.Fatal("one bot was accepted")
 	}
 }
@@ -385,4 +388,49 @@ func TestInviteHashReadsBothKindsOfLink(t *testing.T) {
 			t.Errorf("%s: %q", link, got)
 		}
 	}
+}
+
+func TestASwitchTakesTheChosenBots(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld()
+		w.members[library][guest] = rolePartner
+		w.admins[library] = []int64{100, 201}
+		w.fresh = guest
+		s := serviceOn(w, guest, owner)
+		own, err := s.OwnBots(t.Context(), guest)
+		if err != nil || len(own) != 2 || !own[0].InChannel || own[1].InChannel {
+			t.Fatalf("%+v %v", own, err)
+		}
+		found, err := s.Switch(t.Context(), Move{To: guest, Bots: 3, Reuse: []string{"second_bot"}}, nil, quiet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w.made != 1 || len(found.Tokens) != 3 || !slices.Contains(found.Tokens, token(202)) {
+			t.Fatalf("made %d, tokens %v", w.made, found.Tokens)
+		}
+	})
+}
+
+func TestTheOwnerCanSignInAgainWhenNobodyElseCanHelp(t *testing.T) {
+	w := newWorld()
+	w.members[library][guest] = roleNone
+	if isOwner, err := serviceOn(w, guest).Welcome(t.Context(), w.client(owner), owner); err != nil || !isOwner {
+		t.Fatal(isOwner, err)
+	}
+}
+
+func TestTooManyChosenBotsChangeNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld()
+		w.members[library][guest] = rolePartner
+		var chosen []string
+		for i := range tgsetup.MaxBots + 1 {
+			chosen = append(chosen, fmt.Sprintf("spare%d_bot", i))
+		}
+		before := len(w.admins[library])
+		_, err := serviceOn(w, guest, owner).Switch(t.Context(), Move{To: guest, Bots: 2, Reuse: chosen}, nil, quiet)
+		if err == nil || len(w.admins[library]) != before {
+			t.Fatalf("err %v, admins %v", err, w.admins[library])
+		}
+	})
 }

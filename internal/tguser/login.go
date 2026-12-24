@@ -32,6 +32,10 @@ type LoginResult struct {
 	Warning string `json:"warning,omitempty"`
 	// Note says where Telegram put the login code.
 	Note string `json:"note,omitempty"`
+	// UserID is the account that signed in. It is set on the last step.
+	UserID int64 `json:"user_id,omitempty"`
+	// Owner is set on the last step when a Welcome found that the account owns the channel.
+	Owner bool `json:"owner,omitempty"`
 }
 
 type pendingLogin struct {
@@ -44,8 +48,10 @@ type pendingLogin struct {
 	cancel   context.CancelFunc
 	log      *slog.Logger
 	again    func(context.Context) (*tg.AuthSentCode, error)
-	// warning is written before done is sent, so the reader of done sees it.
+	// warning, userID and owner are written before done is sent, so the reader of done sees them.
 	warning string
+	userID  int64
+	owner   bool
 	// welcome is nil when nobody lets the account in.
 	welcome Welcome
 	// note and hash are written before step is sent.
@@ -177,8 +183,8 @@ func (m *Manager) rootCtx() context.Context {
 }
 
 // Welcome lets the account that is signing in into the library channel. It runs on the new login,
-// before its access to the channel is checked.
-type Welcome func(ctx context.Context, api *tg.Client, userID int64) error
+// before its access to the channel is checked. It reports whether the account owns the channel.
+type Welcome func(ctx context.Context, api *tg.Client, userID int64) (owner bool, err error)
 
 // BeginLogin sends a code to phone. The panel then calls SubmitCode.
 func (m *Manager) BeginLogin(ctx context.Context, phone string) (LoginResult, error) {
@@ -293,7 +299,7 @@ func (m *Manager) waitStep(ctx context.Context, p *pendingLogin) (LoginResult, e
 		if err != nil {
 			return LoginResult{}, err
 		}
-		return LoginResult{Step: StepDone, Warning: p.warning}, nil
+		return LoginResult{Step: StepDone, Warning: p.warning, UserID: p.userID, Owner: p.owner}, nil
 	case <-ctx.Done():
 		return LoginResult{}, ctx.Err()
 	}
@@ -338,8 +344,10 @@ func (m *Manager) runLogin(ctx context.Context, store *fileStore, p *pendingLogi
 		if err != nil {
 			return err
 		}
+		p.userID = self.ID
 		if p.welcome != nil {
-			if err := p.welcome(ctx, api, self.ID); err != nil {
+			p.owner, err = p.welcome(ctx, api, self.ID)
+			if err != nil {
 				p.warning = err.Error()
 			}
 		}
