@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/Aryan-mor/kino/internal/catalog"
 	"github.com/Aryan-mor/kino/internal/newsfeed"
@@ -31,7 +30,7 @@ type libraryShare struct {
 func newLibraryShare(users *tguser.Manager, ctl *accountControl, jobs *panelJobs, cat *catalog.Catalog, news *newsfeed.Service, main, home int64, envPath string) *libraryShare {
 	s := &libraryShare{users: users, login: ctl.do, jobs: jobs, cat: cat, news: news, home: home, envPath: envPath}
 	if users != nil {
-		s.service = &share.Service{Accounts: users, Main: main, Pause: 20 * time.Second}
+		s.service = &share.Service{Accounts: users, Main: main, Pause: tgsetup.NewBotPause}
 	}
 	return s
 }

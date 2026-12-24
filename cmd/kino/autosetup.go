@@ -226,7 +226,7 @@ func (a *autoSetup) runner() (*tgsetup.Runner, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &tgsetup.Runner{S: users, Pause: 20 * time.Second}, nil
+	return &tgsetup.Runner{S: users, Pause: tgsetup.NewBotPause}, nil
 }
 
 // pin keeps one job on one account, the best one for the channel the person typed.

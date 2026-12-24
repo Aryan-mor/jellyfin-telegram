@@ -2,203 +2,146 @@ package tgsetup
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
-// EnableBotToBot turns on Bot-to-Bot Communication Mode for a bot this account owns.
-// @BotFather no longer puts that switch on the Bot Settings keyboard. The switch lives in
-// the BotFather Mini App, and the chat command /setbot2bot still toggles it with buttons.
-// A bot this account does not own returns ErrNotOwner.
+// screen is one BotFather message with the buttons under it.
+type screen struct {
+	text    string
+	msgID   int
+	buttons []Button
+}
+
+// String is the whole message on one line with its buttons, for an error someone has to act on.
+func (s screen) String() string {
+	line := strings.Join(strings.Fields(s.text), " ")
+	for _, b := range s.buttons {
+		line += " [" + b.Text + "]"
+	}
+	return line
+}
+
+// EnableBotToBot turns on Bot-to-Bot Communication Mode for a bot this account owns, with the
+// BotFather command /setbot2bot. ErrNotOwner is returned only when BotFather refuses the bot.
 func EnableBotToBot(ctx context.Context, m Menu, username string) error {
-	username = strings.TrimPrefix(strings.TrimSpace(username), "@")
-	if username == "" {
-		return fmt.Errorf("a bot username is required")
+	name := strings.TrimPrefix(strings.TrimSpace(username), "@")
+	if name == "" {
+		return errors.New("a bot username is required")
 	}
 	_, _ = say(ctx, m, "/cancel")
-	after, err := m.Send(ctx, "/setbot2bot")
+	if _, err := ask(ctx, m, "/setbot2bot"); err != nil {
+		return err
+	}
+	// The bots are offered as keyboard keys, and a key only sends its text. Writing the name does the same.
+	settings, err := ask(ctx, m, "@"+name)
 	if err != nil {
 		return err
 	}
-	text, msgID, buttons, err := m.Marked(ctx, after)
-	if err != nil {
-		return err
-	}
-	if err := classify(text); err != nil && len(buttons) == 0 {
-		return err
-	}
-	if botTalkOn(text, buttons) {
+	if on, known := statedMode(settings.text); known && on {
 		return nil
 	}
-	if on := matchButton(buttons, enableScore); on != nil {
-		return pressEnable(ctx, m, msgID, on.Data)
-	}
-	for page := 0; page < 6; page++ {
-		if b := matchButton(buttons, func(s string) int {
-			if strings.Contains(strings.ToLower(s), strings.ToLower(username)) {
-				return 2
-			}
-			return 0
-		}); b != nil {
-			text, msgID, buttons, err = m.Press(ctx, msgID, b.Data)
-			if err != nil {
-				return err
-			}
-			return turnBotTalkOn(ctx, m, text, msgID, buttons)
+	enable := findButton(settings.buttons, isEnable)
+	if enable == nil {
+		if settings.modeOn() {
+			return nil
 		}
-		next := findNav(buttons, true)
-		if next == nil || len(next.Data) == 0 {
-			break
-		}
-		text, msgID, buttons, err = m.Press(ctx, msgID, next.Data)
-		if err != nil {
-			return err
-		}
+		return fmt.Errorf("@BotFather did not offer to turn bot-to-bot on: %s", settings)
 	}
-	if pickerShown(text, buttons) {
-		return ErrNotOwner
-	}
-	after, err = m.Send(ctx, "@"+username)
+	done, err := choose(ctx, m, settings.msgID, *enable)
 	if err != nil {
 		return err
 	}
-	text, msgID, buttons, err = m.Marked(ctx, after)
-	if err != nil {
-		return err
-	}
-	return turnBotTalkOn(ctx, m, text, msgID, buttons)
-}
-
-func turnBotTalkOn(ctx context.Context, m Menu, text string, msgID int, buttons []Button) error {
-	if err := classify(text); err != nil && len(buttons) == 0 {
-		return err
-	}
-	if botTalkOn(text, buttons) {
-		return nil
-	}
-	if on := matchButton(buttons, enableScore); on != nil {
-		return pressEnable(ctx, m, msgID, on.Data)
-	}
-	// Older BotFather still nests the switch under Bot Settings.
-	if settings := matchButton(buttons, settingsScore); settings != nil {
-		text, msgID, buttons, err := m.Press(ctx, msgID, settings.Data)
-		if err != nil {
-			return err
-		}
-		return enableFromSettings(ctx, m, text, msgID, buttons)
-	}
-	return fmt.Errorf("@BotFather has no bot-to-bot button: %s", firstLine(text))
-}
-
-func pressEnable(ctx context.Context, m Menu, msgID int, data []byte) error {
-	text, _, _, err := m.Press(ctx, msgID, data)
-	if err != nil {
-		return err
-	}
-	return classify(text)
-}
-
-func pickerShown(text string, buttons []Button) bool {
-	found, rest := ownedFrom(text, buttons)
-	return len(found) > 0 || len(rest) > 0
-}
-
-func enableFromSettings(ctx context.Context, m Menu, text string, msgID int, buttons []Button) error {
-	if err := classify(text); err != nil && len(buttons) == 0 {
-		return err
-	}
-	talk := matchButton(buttons, botTalkScore)
-	if talk == nil {
-		return fmt.Errorf("@BotFather has no bot-to-bot button: %s", firstLine(text))
-	}
-	text, msgID, buttons, err := m.Press(ctx, msgID, talk.Data)
-	if err != nil {
-		return err
-	}
-	if botTalkOn(text, buttons) {
-		return nil
-	}
-	on := matchButton(buttons, enableScore)
-	if on == nil {
-		return fmt.Errorf("@BotFather did not offer to turn bot-to-bot on: %s", firstLine(text))
-	}
-	text, _, _, err = m.Press(ctx, msgID, on.Data)
-	if err != nil {
-		return err
-	}
-	if err := classify(text); err != nil {
-		return err
+	if !done.modeOn() {
+		return fmt.Errorf("@BotFather did not confirm bot-to-bot mode: %s", done)
 	}
 	return nil
 }
 
-func matchButton(buttons []Button, score func(string) int) *Button {
-	best, n := 0, -1
+// ask sends one message and returns BotFather's answer. A refusal comes back as the error.
+func ask(ctx context.Context, m Menu, text string) (screen, error) {
+	after, err := m.Send(ctx, text)
+	if err != nil {
+		return screen{}, err
+	}
+	reply, msgID, buttons, err := m.Marked(ctx, after)
+	if err != nil {
+		return screen{}, err
+	}
+	return screen{reply, msgID, buttons}, classify(reply)
+}
+
+// choose uses a button: a keyboard key is sent as a message, an inline button is pressed.
+func choose(ctx context.Context, m Menu, msgID int, b Button) (screen, error) {
+	if b.Key {
+		return ask(ctx, m, b.Text)
+	}
+	text, id, buttons, err := m.Press(ctx, msgID, b.Data)
+	if err != nil {
+		return screen{}, err
+	}
+	return screen{text, id, buttons}, classify(text)
+}
+
+var (
+	// reStated is the line BotFather ends its settings with, such as "Current status is: DISABLED".
+	reStated = regexp.MustCompile(`(?i)\bstatus is:?\s*(enabled|disabled|on|off)\b`)
+	// reMode is a looser sentence. An explanation can hold one too, so it is only read when there is
+	// nothing left to choose.
+	reMode = regexp.MustCompile(`(?i)\b(?:is|now|already|communication|mode)\s+(enabled|disabled|on|off)\b`)
+)
+
+func statedMode(text string) (on, known bool) {
+	return lastMode(reStated, text)
+}
+
+func lastMode(re *regexp.Regexp, text string) (on, known bool) {
+	all := re.FindAllStringSubmatch(text, -1)
+	if len(all) == 0 {
+		return false, false
+	}
+	word := strings.ToLower(all[len(all)-1][1])
+	return word == "enabled" || word == "on", true
+}
+
+// modeOn reports that the message says the mode is on. Anything unclear is not on.
+func (s screen) modeOn() bool {
+	if on, known := statedMode(s.text); known {
+		return on
+	}
+	if findButton(s.buttons, isEnable) != nil {
+		return false
+	}
+	if on, known := lastMode(reMode, s.text); known {
+		return on
+	}
+	if strings.Contains(s.text, "غیرفعال") || strings.Contains(s.text, "غیر فعال") || strings.Contains(s.text, "خاموش است") {
+		return false
+	}
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(s.text)), "success") ||
+		strings.Contains(s.text, "فعال است") || strings.Contains(s.text, "فعال شد") || strings.Contains(s.text, "روشن است") ||
+		findButton(s.buttons, isDisable) != nil
+}
+
+// findButton returns the first button that can be used and has the wanted label. A link or a
+// Mini App button cannot be used from here.
+func findButton(buttons []Button, wanted func(string) bool) *Button {
 	for i := range buttons {
-		if len(buttons[i].Data) == 0 {
-			continue
-		}
-		s := score(buttons[i].Text)
-		if s > best {
-			best, n = s, i
+		if b := &buttons[i]; (b.Key || len(b.Data) > 0) && wanted(strings.ToLower(b.Text)) {
+			return b
 		}
 	}
-	if n < 0 {
-		return nil
-	}
-	return &buttons[n]
+	return nil
 }
 
-func settingsScore(text string) int {
-	t := strings.ToLower(text)
-	switch {
-	case strings.Contains(t, "bot setting"), strings.Contains(t, "تنظیمات ربات"):
-		return 3
-	case t == "settings", strings.Contains(t, "تنظیمات"):
-		return 1
-	default:
-		return 0
-	}
+func isDisable(label string) bool {
+	return strings.Contains(label, "disable") || strings.Contains(label, "turn off") ||
+		strings.Contains(label, "خاموش") || strings.Contains(label, "غیرفعال") || strings.Contains(label, "غیر فعال")
 }
 
-func botTalkScore(text string) int {
-	t := strings.ToLower(text)
-	switch {
-	case strings.Contains(t, "bot-to-bot"), strings.Contains(t, "bot to bot"), strings.Contains(t, "bot2bot"),
-		strings.Contains(t, "ربات به ربات"), strings.Contains(t, "ربات‌به‌ربات"):
-		return 3
-	case strings.Contains(t, "communication") && strings.Contains(t, "bot"):
-		return 2
-	default:
-		return 0
-	}
-}
-
-func enableScore(text string) int {
-	t := strings.ToLower(strings.TrimSpace(text))
-	if strings.Contains(t, "disable") || strings.Contains(t, "turn off") || strings.Contains(t, "خاموش") {
-		return 0
-	}
-	switch {
-	case t == "enable" || t == "turn on" || strings.HasPrefix(t, "enable ") || strings.Contains(t, "روشن کردن") || strings.Contains(t, "فعال کردن"):
-		return 3
-	case strings.Contains(t, "enable") || t == "روشن" || t == "فعال":
-		return 2
-	default:
-		return 0
-	}
-}
-
-func botTalkOn(text string, buttons []Button) bool {
-	t := strings.ToLower(text)
-	if strings.Contains(t, "enabled") || strings.Contains(t, "is on") || strings.Contains(t, "روشن است") || strings.Contains(t, "فعال است") {
-		return true
-	}
-	for _, b := range buttons {
-		low := strings.ToLower(b.Text)
-		if strings.Contains(low, "disable") || strings.Contains(low, "turn off") || strings.Contains(low, "خاموش") {
-			return true
-		}
-	}
-	return false
+func isEnable(label string) bool {
+	return !isDisable(label) && (strings.Contains(label, "enable") || strings.Contains(label, "turn on") ||
+		strings.Contains(label, "روشن") || strings.Contains(label, "فعال"))
 }

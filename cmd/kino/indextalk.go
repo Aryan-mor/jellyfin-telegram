@@ -38,7 +38,8 @@ type botMode struct {
 }
 
 var (
-	botTalkMode   = botMode{"bot-to-bot mode", "bot_to_bot:", (*tgsetup.Runner).AllowBotTalk}
+	// The answers under the older key "bot_to_bot:" are wrong: every bot was noted as not ours.
+	botTalkMode   = botMode{"bot-to-bot mode", "bot_to_bot_mode:", (*tgsetup.Runner).AllowBotTalk}
 	botInlineMode = botMode{"bot inline mode", "bot_inline:", (*tgsetup.Runner).EnableInline}
 )
 

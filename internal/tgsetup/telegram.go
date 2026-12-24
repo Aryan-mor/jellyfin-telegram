@@ -17,7 +17,7 @@ import (
 // answers are read from the chat history.
 type botFatherChat struct {
 	api  *tg.Client
-	peer tg.InputPeerClass
+	peer *tg.InputPeerUser
 	// wait is how long to look for an answer.
 	wait time.Duration
 }
@@ -35,7 +35,16 @@ func newBotFatherChat(ctx context.Context, api *tg.Client) (*botFatherChat, erro
 	return nil, errors.New("@BotFather was not found")
 }
 
+// pace waits until this account may write again. Telegram gives every account its own access hash
+// for @BotFather, so the hash tells the accounts apart.
+func (c *botFatherChat) pace(ctx context.Context) error {
+	return sleep(ctx, fatherPace.reserve(c.peer.AccessHash, MessageGap))
+}
+
 func (c *botFatherChat) Send(ctx context.Context, text string) (int, error) {
+	if err := c.pace(ctx); err != nil {
+		return 0, err
+	}
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return 0, err
@@ -52,21 +61,24 @@ func (c *botFatherChat) Send(ctx context.Context, text string) (int, error) {
 }
 
 func (c *botFatherChat) Reply(ctx context.Context, after int) (string, error) {
-	m, err := c.readAfter(ctx, after)
-	if err != nil {
-		Record("<< " + err.Error())
-		return "", err
-	}
-	Record("<< " + firstLine(reToken.ReplaceAllString(m.Message, "[token]")))
-	return m.Message, nil
+	text, _, _, err := c.Marked(ctx, after)
+	return text, err
 }
 
 func (c *botFatherChat) Marked(ctx context.Context, after int) (string, int, []Button, error) {
 	m, err := c.readAfter(ctx, after)
 	if err != nil {
+		Record("<< " + err.Error())
 		return "", 0, nil, err
 	}
-	return m.Message, m.ID, buttonsOf(m), nil
+	text, id, buttons := heard(m)
+	return text, id, buttons, nil
+}
+
+// heard writes a BotFather message to the transcript and takes it apart.
+func heard(m *tg.Message) (string, int, []Button) {
+	Record("<< " + m.Message)
+	return m.Message, m.ID, buttonsOf(m)
 }
 
 // Press pushes an inline button. BotFather either edits that message or sends a new one.
@@ -80,6 +92,10 @@ func (c *botFatherChat) Press(ctx context.Context, msgID int, data []byte) (stri
 			}
 		}
 	}
+	if err := c.pace(ctx); err != nil {
+		return "", 0, nil, err
+	}
+	Record(">> [button]")
 	req := &tg.MessagesGetBotCallbackAnswerRequest{Peer: c.peer, MsgID: msgID}
 	req.SetData(data)
 	if _, err := c.api.MessagesGetBotCallbackAnswer(ctx, req); err != nil {
@@ -110,10 +126,12 @@ func (c *botFatherChat) Press(ctx context.Context, msgID int, data []byte) (stri
 			}
 		}
 		if edited != nil {
-			return edited.Message, edited.ID, buttonsOf(edited), nil
+			text, id, buttons := heard(edited)
+			return text, id, buttons, nil
 		}
 		if newer != nil {
-			return newer.Message, newer.ID, buttonsOf(newer), nil
+			text, id, buttons := heard(newer)
+			return text, id, buttons, nil
 		}
 	}
 	return "", 0, nil, ErrBotFatherSilent
@@ -176,7 +194,8 @@ func buttonsOf(m *tg.Message) []Button {
 	case *tg.ReplyKeyboardMarkup:
 		for _, row := range mk.Rows {
 			for _, b := range row.Buttons {
-				out = append(out, Button{Text: b.Text})
+				_, plain := b.Type.(*tg.ButtonTypeDefault)
+				out = append(out, Button{Text: b.Text, Key: plain})
 			}
 		}
 	}
@@ -278,6 +297,8 @@ type BotUser struct {
 	ID         int64
 	AccessHash int64
 	Username   string
+	// Foreign is set when Telegram says that this account does not own the bot.
+	Foreign bool
 }
 
 // ResolveBot finds a bot by username.
@@ -289,7 +310,7 @@ func ResolveBot(ctx context.Context, api *tg.Client, username string) (BotUser, 
 	}
 	for _, raw := range res.Users {
 		if u, ok := raw.(*tg.User); ok && u.Bot {
-			return BotUser{ID: u.ID, AccessHash: u.AccessHash, Username: u.Username}, nil
+			return BotUser{ID: u.ID, AccessHash: u.AccessHash, Username: u.Username, Foreign: !u.Min && !u.BotCanEdit}, nil
 		}
 	}
 	return BotUser{}, fmt.Errorf("@%s is not a bot", name)

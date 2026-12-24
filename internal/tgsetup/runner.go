@@ -346,7 +346,7 @@ func (r *Runner) Reuse(ctx context.Context, o ReuseOptions, progress Step) (Foun
 			return found, err
 		}
 		progress(fmt.Sprintf("New token for @%s", bot.Username), "ok")
-		if err := r.EnableInline(ctx, bot.Username); err != nil {
+		if err := r.inlineOn(ctx, bot.Username, progress); err != nil {
 			progress("Could not turn on inline search: "+err.Error(), "bad")
 		} else {
 			progress("Inline search on", "ok")
@@ -394,12 +394,12 @@ func (r *Runner) newBot(ctx context.Context, name string, progress Step) (Bot, e
 	if progress == nil {
 		progress = func(string, string) {}
 	}
-	if err := r.AllowBotTalk(ctx, bot.Username); err != nil {
+	if err := r.botTalkOn(ctx, bot.Username, progress); err != nil {
 		progress("Could not turn on bot-to-bot mode: "+err.Error(), "bad")
 	} else {
 		progress("Bot-to-bot mode on", "ok")
 	}
-	if err := r.EnableInline(ctx, bot.Username); err != nil {
+	if err := r.inlineOn(ctx, bot.Username, progress); err != nil {
 		progress("Could not turn on inline search: "+err.Error(), "bad")
 	} else {
 		progress("Inline search on", "ok")
@@ -407,32 +407,54 @@ func (r *Runner) newBot(ctx context.Context, name string, progress Step) (Bot, e
 	return bot, nil
 }
 
-// EnableInline turns on inline mode via @BotFather /setinline for one bot this account owns.
+// EnableInline turns on inline mode for one bot. A bot of someone else gives ErrNotOwner, and
+// @BotFather is not asked about it.
 func (r *Runner) EnableInline(ctx context.Context, username string) error {
-	if r == nil || r.S == nil {
-		return errors.New("no signed-in account")
-	}
-	_, err := r.S.Run(ctx, func(ctx context.Context, api *tg.Client) (any, error) {
-		chat, err := newBotFatherChat(ctx, api)
-		if err != nil {
-			return nil, err
-		}
-		return nil, EnableInline(ctx, chat, username, DefaultInlinePlaceholder)
-	})
-	return err
+	return r.ifOwned(ctx, username, r.inlineOn)
 }
 
-// AllowBotTalk turns on Bot-to-Bot Communication Mode for one bot this account owns.
+// AllowBotTalk turns on Bot-to-Bot Communication Mode for one bot. A bot of someone else gives
+// ErrNotOwner, and @BotFather is not asked about it.
 func (r *Runner) AllowBotTalk(ctx context.Context, username string) error {
+	return r.ifOwned(ctx, username, r.botTalkOn)
+}
+
+func (r *Runner) ifOwned(ctx context.Context, username string, turnOn func(context.Context, string, Step) error) error {
 	if r == nil || r.S == nil {
 		return errors.New("no signed-in account")
 	}
-	_, err := r.S.Run(ctx, func(ctx context.Context, api *tg.Client) (any, error) {
+	bot, err := r.S.Run(ctx, func(ctx context.Context, api *tg.Client) (any, error) {
+		return ResolveBot(ctx, api, username)
+	})
+	if err != nil {
+		return err
+	}
+	if bot.(BotUser).Foreign {
+		return ErrNotOwner
+	}
+	return turnOn(ctx, username, nil)
+}
+
+func (r *Runner) inlineOn(ctx context.Context, username string, progress Step) error {
+	return r.withBotFather(ctx, progress, func(ctx context.Context, chat *botFatherChat) error {
+		return EnableInline(ctx, chat, username, DefaultInlinePlaceholder)
+	})
+}
+
+func (r *Runner) botTalkOn(ctx context.Context, username string, progress Step) error {
+	return r.withBotFather(ctx, progress, func(ctx context.Context, chat *botFatherChat) error {
+		return EnableBotToBot(ctx, chat, username)
+	})
+}
+
+// withBotFather runs one conversation and waits out a rate limit once.
+func (r *Runner) withBotFather(ctx context.Context, progress Step, talk func(context.Context, *botFatherChat) error) error {
+	_, err := r.once(ctx, progress, func(ctx context.Context, api *tg.Client) (any, error) {
 		chat, err := newBotFatherChat(ctx, api)
 		if err != nil {
 			return nil, err
 		}
-		return nil, EnableBotToBot(ctx, chat, username)
+		return nil, talk(ctx, chat)
 	})
 	return err
 }

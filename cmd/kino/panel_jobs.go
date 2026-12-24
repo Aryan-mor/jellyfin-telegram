@@ -161,7 +161,7 @@ func (j *panelJobs) botActions(users botAccounts, envPath string, main int64) fu
 				if err != nil {
 					return nil, err
 				}
-				runner := &tgsetup.Runner{S: users, Pause: 4 * time.Second}
+				runner := &tgsetup.Runner{S: users, Pause: tgsetup.NewBotPause}
 				found, err := runner.Create(ctx, tgsetup.CreateOptions{
 					Title: "Jellyfin library", Channel: strconv.FormatInt(main, 10), Bots: count,
 				}, func(text, state string) { progress(text, state) })
@@ -221,7 +221,7 @@ func (j *panelJobs) botActions(users botAccounts, envPath string, main int64) fu
 				return nil, errors.New("pick between 1 and 3 bots")
 			}
 			return nil, j.start(func(ctx context.Context, progress panel.Step) (any, error) {
-				runner := &tgsetup.Runner{S: users, Pause: 4 * time.Second}
+				runner := &tgsetup.Runner{S: users, Pause: tgsetup.NewBotPause}
 				found, err := runner.Reuse(tguser.WithUser(ctx, owner), tgsetup.ReuseOptions{
 					ChannelID: draft.ChannelID, Title: draft.Title, Tokens: draft.Tokens, Bots: draft.Bots, Usernames: chosen,
 				}, func(text, state string) { progress(text, state) })
@@ -331,7 +331,7 @@ func createMirror(ctx context.Context, cat *catalog.Catalog, pool *tgpool.Pool, 
 		if err != nil {
 			return result, err
 		}
-		runner := &tgsetup.Runner{S: users, Pause: 4 * time.Second}
+		runner := &tgsetup.Runner{S: users, Pause: tgsetup.NewBotPause}
 		bot, err := runner.NewBotFor(ctx, []tgsetup.Created{mainCh, ch}, func(text, state string) { progress(text, state) })
 		if bot.Token != "" {
 			result["restart"] = true

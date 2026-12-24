@@ -184,10 +184,12 @@ func tooManyBots(reply string) bool {
 		strings.Contains(reply, "۲۰ ربات")
 }
 
-// Button is one key under a BotFather message. Data is set for an inline button.
+// Button is one button under a BotFather message. Data is set for an inline button that can be
+// pressed. Key marks a keyboard key, which only sends its text.
 type Button struct {
 	Text string
 	Data []byte
+	Key  bool
 }
 
 // OwnedBot is a bot this account already created. Name is the title BotFather showed, when it
