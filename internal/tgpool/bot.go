@@ -552,7 +552,16 @@ func (b *bot) messages(ctx context.Context, ids []int) ([]media.Message, error) 
 }
 
 func (b *bot) sendDocument(ctx context.Context, name, caption string, data []byte, replyTo int) (int, error) {
-	api, channel, err := b.conn()
+	_, channel, err := b.conn()
+	if err != nil {
+		return 0, err
+	}
+	peer := &tg.InputPeerChannel{ChannelID: channel.ChannelID, AccessHash: channel.AccessHash}
+	return b.sendDocumentTo(ctx, peer, name, caption, data, replyTo, false)
+}
+
+func (b *bot) sendDocumentTo(ctx context.Context, peer tg.InputPeerClass, name, caption string, data []byte, replyTo int, silent bool) (int, error) {
+	api, _, err := b.conn()
 	if err != nil {
 		return 0, err
 	}
@@ -565,7 +574,8 @@ func (b *bot) sendDocument(ctx context.Context, name, caption string, data []byt
 		return 0, err
 	}
 	req := &tg.MessagesSendMediaRequest{
-		Peer: &tg.InputPeerChannel{ChannelID: channel.ChannelID, AccessHash: channel.AccessHash},
+		Silent: silent,
+		Peer:   peer,
 		Media: &tg.InputMediaUploadedDocument{
 			File:       file,
 			MimeType:   mimeOf(name),

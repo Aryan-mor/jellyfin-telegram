@@ -404,8 +404,13 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 		newsPick = news
 	}
 	applyOnboardingSources(ctx, cfg.DataDir, direct, newsPick, users, log)
+	platformKey, err := sign.LoadOrCreate(cfg.DataDir)
+	if err != nil {
+		return fmt.Errorf("library key: %w", err)
+	}
 	go (&mirror.Service{
 		Cat: cat, Copy: pool.CopyToMirror, Log: log, Settings: envPath,
+		Indexes:   &mirror.Indexes{Channels: pool, Key: platformKey},
 		Width:     pool.ReadyCount,
 		ReadyOnly: func() bool { return hub.Get() != nil },
 		Replace: func(ctx context.Context, m catalog.Mirror) error {

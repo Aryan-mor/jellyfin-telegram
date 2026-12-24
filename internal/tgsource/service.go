@@ -59,6 +59,9 @@ type Service struct {
 	// EnvPath is the settings file. The index quality list is read from it on every pass.
 	EnvPath string
 
+	// indexes are the mirror indexes found so far, by source. Only a pass touches them.
+	indexes map[int64]cachedIndex
+
 	mu       sync.Mutex
 	loaded   bool
 	set      Settings
@@ -403,7 +406,7 @@ func (s *Service) walk(ctx context.Context, src catalog.Source, set Settings, bu
 			return errWalkMore
 		}
 		pages++
-		page, err := s.TG.History(ctx, ref, w.Cursor, pageSize)
+		page, err := s.page(ctx, src.ID, ref, w.Cursor)
 		if err != nil {
 			return err
 		}

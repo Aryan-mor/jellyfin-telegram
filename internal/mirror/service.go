@@ -51,6 +51,8 @@ type Service struct {
 	// Settings is the settings file. When a picture-size list is set, other sizes are left
 	// uncopied, so widening the list later still sends them. Empty means every size.
 	Settings string
+	// Indexes posts the list of files of a mirror that is up to date. Nil posts none.
+	Indexes *Indexes
 	// replaced remembers a mirror that was just replaced or that failed to be replaced, so a banned
 	// channel does not create a new one on every pass.
 	replaced map[int64]time.Time
@@ -98,6 +100,12 @@ func (s *Service) Pass(ctx context.Context) error {
 }
 
 func (s *Service) one(ctx context.Context, m catalog.Mirror) error {
+	// Before the copies of this pass: none is on its way, and a banned channel is not replaced yet.
+	if s.Indexes != nil {
+		if err := s.Indexes.publish(ctx, s.Cat, m); err != nil && ctx.Err() == nil {
+			s.log().Warn("cannot post the index of a mirror", "channel", m.Title, "err", err)
+		}
+	}
 	items, err := s.Cat.Unmirrored(ctx, m.ID)
 	if err != nil {
 		return err
@@ -166,6 +174,7 @@ func (s *Service) one(ctx context.Context, m catalog.Mirror) error {
 	if err := s.dispatch(ctx, m, units, &failed); err != nil {
 		return err
 	}
+
 	return s.Cat.SetMirrorError(ctx, m.ID, failed)
 }
 

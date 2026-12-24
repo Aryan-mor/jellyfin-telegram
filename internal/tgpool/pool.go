@@ -519,10 +519,58 @@ func (p *Pool) CopyMessage(ctx context.Context, botID int64, messageID int, chan
 // own flood wait. replyTo, when set, is a message already in channelID that this copy answers.
 func (p *Pool) CopyToMirror(ctx context.Context, messageID int, channelID int64, replyTo int) (int, error) {
 	var id int
-	err := p.callDid(ctx, messageID, botAPIGap, "copy message", fmt.Sprintf("message %d", messageID), func(w worker) error {
+	err := p.inMirror(ctx, channelID, messageID, "copy message", fmt.Sprintf("message %d", messageID), func(b *bot, ch *tg.Channel) (err error) {
+		id, err = b.forwardTo(ctx, messageID, ch, replyTo)
+		return err
+	})
+	return id, err
+}
+
+// SendDocumentIn posts a file to a mirror channel without a notification.
+func (p *Pool) SendDocumentIn(ctx context.Context, channelID int64, name, caption string, data []byte) (int, error) {
+	var id int
+	err := p.inMirror(ctx, channelID, 0, "send file", name, func(b *bot, ch *tg.Channel) (err error) {
+		peer := &tg.InputPeerChannel{ChannelID: ch.ID, AccessHash: ch.AccessHash}
+		id, err = b.sendDocumentTo(ctx, peer, name, caption, data, 0, true)
+		return err
+	})
+	return id, err
+}
+
+// DeleteIn removes messages from a mirror channel.
+func (p *Pool) DeleteIn(ctx context.Context, channelID int64, ids []int) error {
+	return p.inMirror(ctx, channelID, 0, "delete", fmt.Sprintf("%d messages", len(ids)), func(b *bot, ch *tg.Channel) error {
+		api, _, err := b.conn()
+		if err != nil {
+			return err
+		}
+		_, err = api.ChannelsDeleteMessages(ctx, &tg.ChannelsDeleteMessagesRequest{Channel: ch.AsInput(), ID: ids})
+		return err
+	})
+}
+
+// inMirror runs one write in a mirror channel on a bot that may post there.
+func (p *Pool) inMirror(ctx context.Context, channelID int64, messageID int, action, detail string, fn func(*bot, *tg.Channel) error) error {
+	return p.callDid(ctx, messageID, botAPIGap, action, detail, p.onMirror(ctx, channelID, fn))
+}
+
+// MirrorMessages looks up message ids in a mirror channel. A bot that cannot use that channel is
+// passed over for it alone, and keeps its other work.
+func (p *Pool) MirrorMessages(ctx context.Context, channelID int64, ids []int) ([]media.Message, error) {
+	var out []media.Message
+	err := p.callAPI(ctx, 0, p.onMirror(ctx, channelID, func(b *bot, _ *tg.Channel) (err error) {
+		out, err = b.messagesIn(ctx, channelID, ids)
+		return err
+	}))
+	return out, err
+}
+
+// onMirror opens a mirror channel on a bot and runs fn there.
+func (p *Pool) onMirror(ctx context.Context, channelID int64, fn func(*bot, *tg.Channel) error) func(worker) error {
+	return func(w worker) error {
 		b, ok := w.(*bot)
 		if !ok {
-			return errors.New("this worker cannot copy")
+			return errors.New("this worker cannot write")
 		}
 		botID := b.status().ID
 		if p.isDenied(channelID, botID) {
@@ -536,7 +584,7 @@ func (p *Pool) CopyToMirror(ctx context.Context, messageID int, channelID int64,
 			}
 			return err
 		}
-		id, err = b.forwardTo(ctx, messageID, ch, replyTo)
+		err = fn(b, ch)
 		if err != nil && tgerr.Is(err, "CHANNEL_PRIVATE", "CHANNEL_INVALID", "USER_BANNED_IN_CHANNEL") {
 			b.forgetDest(channelID)
 			return err
@@ -547,8 +595,7 @@ func (p *Pool) CopyToMirror(ctx context.Context, messageID int, channelID int64,
 			return fmt.Errorf("%w: %v", ErrNoMirrorAccess, err)
 		}
 		return err
-	})
-	return id, err
+	}
 }
 
 const mirrorDenyTime = 10 * time.Minute

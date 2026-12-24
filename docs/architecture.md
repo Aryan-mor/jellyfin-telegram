@@ -333,6 +333,21 @@ Measured with 4 real files, on Jellyfin 10.11.8:
 | Replacing the gateway token | 0 cache deletions, 0 extractions, old token refused |
 | Playing in Web with an embedded track selected | No extraction |
 
+## Mirror index
+
+Once a day a mirror whose files changed gets a new `kino-index.json.gz`
+from a bot, and the old one is deleted (`internal/mirrorindex`). The bot lists the mirror channel itself, by
+message id: message number, document id and size of every video and subtitle file. Nothing comes from the
+local database. The caption carries `jftg-index:1;c=<channel>;h=<sha256>;pk=…;s=…`, so the file cannot be
+edited or posted as the index of another channel.
+
+An installation that copies from that mirror reads new posts from the history as before. Below the top of the
+index it asks only for the listed messages it has not copied yet. **The index is never believed on its own.**
+Each post is read live, and one that is another file than listed drops the index, and the history is read.
+
+The signature does not say who owns the key, and the owner of a mirror can sign any list, because the key is
+on their computer. What a false list can do is leave files out. It cannot add one.
+
 ## Shared library
 
 Off by default (`SIGNED_LIBRARY`). Several installations, each with its own Jellyfin and bots, can read one

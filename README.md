@@ -769,6 +769,10 @@ the posts the index returns. Set the variable to `off` to stop it.
   chats it already has, once. Hits go through the same verification. Posts in this library's own
   mirrors are skipped.
 
+Once a day each mirror also gets a small signed list of its files. A Kino that adds the mirror as a direct file
+channel reads it, so it does not page through the whole history and asks only for what it has not copied yet.
+Copying itself goes at the same pace.
+
 A mirror channel that Telegram bans is replaced: a new channel is created with the same bot and
 the same parts, and the library is copied there. A public mirror gets a new public name. Another
 ban within six hours is recorded and does not create a further channel.

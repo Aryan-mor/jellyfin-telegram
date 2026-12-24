@@ -281,22 +281,10 @@ func (m *Manager) History(ctx context.Context, ref SourceRef, offsetID, limit in
 		lv.clock.hold(historyGap)
 		msgs := searchMessages(res)
 		out := Page{More: len(msgs) >= limit}
-		see := func(id, date int) {
-			out.IDs = append(out.IDs, id)
-			if out.Lowest == 0 || id < out.Lowest {
-				out.Lowest = id
-			}
-			out.Highest = max(out.Highest, id)
-			if date > 0 {
-				if t := time.Unix(int64(date), 0).UTC(); out.Oldest.IsZero() || t.Before(out.Oldest) {
-					out.Oldest = t
-				}
-			}
-		}
 		for _, raw := range msgs {
 			switch msg := raw.(type) {
 			case *tg.Message:
-				see(msg.ID, msg.Date)
+				out.see(msg.ID, msg.Date)
 				if p, ok := postFrom(msg); ok {
 					out.Posts = append(out.Posts, p)
 				}
@@ -306,9 +294,9 @@ func (m *Manager) History(ctx context.Context, ref SourceRef, offsetID, limit in
 					})
 				}
 			case *tg.MessageService:
-				see(msg.ID, msg.Date)
+				out.see(msg.ID, msg.Date)
 			case *tg.MessageEmpty:
-				see(msg.ID, 0)
+				out.see(msg.ID, 0)
 			}
 		}
 		return out, nil
