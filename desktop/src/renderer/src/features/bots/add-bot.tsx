@@ -1,25 +1,47 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { Disclosure } from "@/components/disclosure";
+import { Notice } from "@/components/notice";
 import { Section } from "@/components/page";
+import { ProgressSteps } from "@/components/progress-steps";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useRefreshState } from "@/features/service/queries";
+import { useJob, useRefreshState } from "@/features/service/queries";
+import { ADD_BOT_JOB } from "@/features/service/schema";
 import { useAction } from "@/hooks/use-action";
 import { t } from "@/lib/i18n";
 import { write } from "@/lib/service";
+
+const POLL_MS = 1000;
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Adds a bot that already has a token. */
 export const AddBot = () => {
   const refresh = useRefreshState();
   const { busy, start } = useAction<"add">();
   const [token, setToken] = useState("");
+  const [sent, setSent] = useState(false);
+  const { data: job, refetch } = useJob();
+  const own = job?.kind === ADD_BOT_JOB ? job : undefined;
+  const running = own?.running === true;
+
+  // The token stays in the field until the bot is saved, so a failed try needs no second paste.
   const add = async () => {
     await write("/panel/bots", { add: token.trim() });
-    setToken("");
-    toast(t("Saved. Restart to connect it."));
-    await refresh();
+    let latest = await refetch();
+    setSent(true);
+    while (!latest.isError && latest.data?.running === true) {
+      await pause(POLL_MS);
+      latest = await refetch();
+    }
+    if (!latest.isError && latest.data?.error === "") {
+      setToken("");
+      toast(t("Saved. Restart to connect it."));
+      await refresh();
+    }
   };
+
   return (
     <Section title={t("Add a bot")} text={t("Already have a token? Paste it here.")}>
       <Disclosure title={t("How to create a bot by hand")}>
@@ -45,7 +67,7 @@ export const AddBot = () => {
         />
         <Button
           disabled={token.trim() === ""}
-          loading={busy !== null}
+          loading={busy !== null || running}
           onClick={() => {
             start("add", add);
           }}
@@ -53,6 +75,8 @@ export const AddBot = () => {
           {t("Add")}
         </Button>
       </div>
+      {own && (sent || running) && <ProgressSteps lines={own.progress} />}
+      {own && sent && own.error !== "" && <Notice tone="bad">{own.error}</Notice>}
     </Section>
   );
 };

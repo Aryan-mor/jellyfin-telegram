@@ -116,8 +116,12 @@ export const serviceStateSchema = z.object({
     .transform((telegram) => telegram?.sessions ?? []),
 });
 
+/** The job kind of adding a bot by its token. Only that form shows its progress. */
+export const ADD_BOT_JOB = "add-bot";
+
 /** The longer work the service does for this app, such as creating a bot. */
 export const jobSchema = z.object({
+  kind: text,
   running: flag,
   progress: list(progressLineSchema),
   error: text,

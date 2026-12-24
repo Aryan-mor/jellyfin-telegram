@@ -111,6 +111,8 @@ type Options struct {
 	BotMode func(r *http.Request, id int64, mode string) error
 	// OnBotAdded is called after a bot token is manually added so background setup (e.g. /setinline) can run.
 	OnBotAdded func(usernames []string)
+	// StartJob runs work in the background as the current job. Nil runs it inside the request.
+	StartJob func(kind string, work func(context.Context, Step) (any, error)) error
 	// Job is the latest create job. Nil means none has been wired.
 	Job func() JobView
 	// Restart starts the program again so new settings apply. Nil means the button is not available.
@@ -148,6 +150,8 @@ type JobLine struct {
 
 // JobView is the latest create job.
 type JobView struct {
+	// Kind is set for a job that only one section of the page shows.
+	Kind     string    `json:"kind,omitempty"`
 	Running  bool      `json:"running"`
 	Progress []JobLine `json:"progress"`
 	Error    string    `json:"error,omitempty"`
@@ -993,62 +997,40 @@ func (p *panel) handleBots(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	tokens := append([]string(nil), cur.tokens...)
+	add := strings.TrimSpace(body.Add)
 	switch {
-	case strings.TrimSpace(body.Add) != "" && body.Remove != 0:
+	case add != "" && body.Remove != 0:
 		writeError(w, http.StatusBadRequest, "add one bot or remove one bot, not both")
-		return
-	case strings.TrimSpace(body.Add) != "":
-		id, err := config.BotID(strings.TrimSpace(body.Add))
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "paste a token from @BotFather")
-			return
-		}
-		for _, t := range tokens {
-			have, _ := config.BotID(t)
-			if have == id {
-				writeError(w, http.StatusBadRequest, "that bot is already listed")
-				return
-			}
-		}
-		tokens = append(tokens, strings.TrimSpace(body.Add))
+	case add != "":
+		p.handleAddBot(w, r, cur, add)
 	case body.Remove != 0:
-		next := tokens[:0]
-		for _, t := range tokens {
-			id, _ := config.BotID(t)
-			if id != body.Remove {
-				next = append(next, t)
-			}
-		}
-		if len(next) == len(tokens) {
-			writeError(w, http.StatusBadRequest, "that bot is not listed")
-			return
-		}
-		if len(next) == 0 {
-			writeError(w, http.StatusBadRequest, "keep at least one bot")
-			return
-		}
-		// Dropping a bot must work even when another bot is not an admin. A Telegram
-		// check of the remaining bots would refuse that save and leave the bad bot in place.
-		if err := setup.UpdateEnv(p.o.EnvPath, map[string]string{"TELEGRAM_BOT_TOKENS": strings.Join(next, ",")}); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "restart": true})
-		return
+		p.removeBot(w, cur.tokens, body.Remove)
 	default:
 		writeError(w, http.StatusBadRequest, "nothing to change")
-		return
 	}
-	report, err := p.commit(r, cur.apiID, cur.hash, cur.channel, cur.language, tokens)
-	if err != nil {
-		writePanelError(w, err)
-		return
-	}
-	if p.o.OnBotAdded != nil && len(report.Bots) > 0 {
-		if last := strings.TrimPrefix(strings.TrimSpace(report.Bots[len(report.Bots)-1].Name), "@"); last != "" && !strings.HasPrefix(last, "bot ") {
-			p.o.OnBotAdded([]string{last})
+}
+
+func (p *panel) removeBot(w http.ResponseWriter, tokens []string, remove int64) {
+	next := make([]string, 0, len(tokens))
+	for _, t := range tokens {
+		id, _ := config.BotID(t)
+		if id != remove {
+			next = append(next, t)
 		}
+	}
+	if len(next) == len(tokens) {
+		writeError(w, http.StatusBadRequest, "that bot is not listed")
+		return
+	}
+	if len(next) == 0 {
+		writeError(w, http.StatusBadRequest, "keep at least one bot")
+		return
+	}
+	// Dropping a bot must work even when another bot is not an admin. A Telegram
+	// check of the remaining bots would refuse that save and leave the bad bot in place.
+	if err := setup.UpdateEnv(p.o.EnvPath, map[string]string{"TELEGRAM_BOT_TOKENS": strings.Join(next, ",")}); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "restart": true})
 }

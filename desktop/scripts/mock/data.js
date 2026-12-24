@@ -14,6 +14,7 @@ export const installUpdate = () => {
 };
 
 const job = {
+  kind: "",
   running: false,
   progress: [],
   error: "",
@@ -27,8 +28,9 @@ let nextSource = 4;
 let nextAccount = 503;
 let botsFixed = false;
 
-/** Latest create-bot or create-mirror job, in the shape `/panel/jobs` answers. */
+/** Latest create-bot, add-bot or create-mirror job, in the shape `/panel/jobs` answers. */
 export const jobView = () => ({
+  kind: job.kind,
   running: job.running,
   progress: job.progress,
   error: job.error,
@@ -36,7 +38,8 @@ export const jobView = () => ({
   ...(job.result ? { result: job.result } : {}),
 });
 
-const startJob = (lines, done) => {
+const startJob = (lines, done, kind = "") => {
+  job.kind = kind;
   job.running = true;
   job.progress = [{ text: "Starting", state: "wait" }];
   job.error = "";
@@ -496,10 +499,19 @@ export const changes = {
   "/panel/bots": ({ add, remove }) => {
     if (add) {
       const id = Number(String(add).split(":")[0]);
-      if (Number.isFinite(id) && id > 0 && !state.bots.some((item) => item.id === id)) {
-        state.bots.push(bot(id, `bot_${id}`, { connected: false, ok: false, admin: false }));
-      }
-      return { ok: true, restart: true };
+      return startJob(
+        [
+          "Connecting the bot to Telegram and looking for the library channel",
+          `@bot_${id} is an admin of the library channel`,
+          "Token saved. Restart to connect the bot.",
+        ],
+        () => {
+          if (Number.isFinite(id) && id > 0 && !state.bots.some((item) => item.id === id)) {
+            state.bots.push(bot(id, `bot_${id}`, { connected: false, ok: false, admin: false }));
+          }
+        },
+        "add-bot",
+      );
     }
     if (remove) {
       state.bots = state.bots.filter((item) => item.id !== remove);

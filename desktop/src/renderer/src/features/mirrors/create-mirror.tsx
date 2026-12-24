@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { useJob, useRefreshState } from "@/features/service/queries";
+import { ADD_BOT_JOB } from "@/features/service/schema";
 import type { MirrorKind } from "@/features/service/schema";
 import { useAction } from "@/hooks/use-action";
 import { t } from "@/lib/i18n";
@@ -122,7 +123,7 @@ export const CreateMirror = ({ needsBot }: { needsBot: boolean }) => {
   const { data: job, refetch } = useJob();
   const [open, setOpen] = useState(false);
   const [started, setStarted] = useState(false);
-  const running = job?.running === true;
+  const running = job?.running === true && job.kind !== ADD_BOT_JOB;
   const finished = started && !running;
 
   useEffect(() => {
@@ -163,7 +164,7 @@ export const CreateMirror = ({ needsBot }: { needsBot: boolean }) => {
           }}
         />
       )}
-      {job && (started || running) && (
+      {job && job.kind !== ADD_BOT_JOB && (started || running) && (
         <>
           <ProgressSteps lines={job.progress} />
           {job.error !== "" && <Notice tone="bad">{job.error}</Notice>}

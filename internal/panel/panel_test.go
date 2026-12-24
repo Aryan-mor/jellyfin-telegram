@@ -193,7 +193,7 @@ func TestAddBotIsCheckedBeforeItIsSaved(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusBadRequest || seen != 3 {
+	if res.StatusCode != http.StatusBadRequest || seen != 1 {
 		t.Fatalf("status %d, bots checked %d", res.StatusCode, seen)
 	}
 	saved, err := os.ReadFile(path)

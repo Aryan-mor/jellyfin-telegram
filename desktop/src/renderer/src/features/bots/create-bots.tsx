@@ -6,6 +6,7 @@ import { SelectField, type Choice } from "@/components/select-field";
 import { Button } from "@/components/ui/button";
 import { SignInFirst } from "@/features/accounts/sign-in-first";
 import { useJob } from "@/features/service/queries";
+import { ADD_BOT_JOB } from "@/features/service/schema";
 import { useAction } from "@/hooks/use-action";
 import { t } from "@/lib/i18n";
 import { write } from "@/lib/service";
@@ -23,7 +24,7 @@ const CreateForm = () => {
   const [amount, setAmount] = useState("1");
   const [started, setStarted] = useState(false);
   const { busy, start } = useAction<"create">();
-  const running = job?.running === true;
+  const running = job?.running === true && job.kind !== ADD_BOT_JOB;
 
   const create = async () => {
     await write("/panel/bots/create", { count: Number(amount) });
@@ -51,8 +52,12 @@ const CreateForm = () => {
           {running ? t("Working…") : t("Create")}
         </Button>
       </div>
-      {job && (started || running) && <ProgressSteps lines={job.progress} />}
-      {job && started && job.error !== "" && <Notice tone="bad">{job.error}</Notice>}
+      {job && job.kind !== ADD_BOT_JOB && (started || running) && (
+        <ProgressSteps lines={job.progress} />
+      )}
+      {job && job.kind !== ADD_BOT_JOB && started && job.error !== "" && (
+        <Notice tone="bad">{job.error}</Notice>
+      )}
       {job && started && job.owned.length > 0 && (
         <ReuseBots
           path="/panel/bots/reuse"

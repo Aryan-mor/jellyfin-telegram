@@ -26,6 +26,7 @@ import (
 type panelJobs struct {
 	mu      sync.Mutex
 	running bool
+	kind    string
 	steps   []panel.JobLine
 	errText string
 	// restart stays true once any job saved a new bot. start does not clear it: the restart is
@@ -46,7 +47,7 @@ func (j *panelJobs) view() panel.JobView {
 		progress = []panel.JobLine{}
 	}
 	out := panel.JobView{
-		Running: j.running, Progress: progress, Error: j.errText, Restart: j.restart, Result: j.result, Owned: j.owned,
+		Kind: j.kind, Running: j.running, Progress: progress, Error: j.errText, Restart: j.restart, Result: j.result, Owned: j.owned,
 	}
 	return out
 }
@@ -62,12 +63,17 @@ func (j *panelJobs) push(text, state string) {
 }
 
 func (j *panelJobs) start(work func(context.Context, panel.Step) (any, error)) error {
+	return j.startKind("", work)
+}
+
+func (j *panelJobs) startKind(kind string, work func(context.Context, panel.Step) (any, error)) error {
 	j.mu.Lock()
 	if j.running {
 		j.mu.Unlock()
 		return panel.ErrBusy
 	}
 	j.running = true
+	j.kind = kind
 	j.steps = []panel.JobLine{{Text: "Starting", State: "wait"}}
 	j.errText = ""
 	j.result = nil

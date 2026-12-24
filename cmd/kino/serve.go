@@ -669,11 +669,12 @@ func settingsPanel(envPath, dataDir string, wizard *setup.Wizard, pool *tgpool.P
 				}
 			}()
 		},
-		Job:     jobs.view,
-		Forum:   forumView(cat, hub),
-		ForumDo: forumDo(envPath, cat, hub, pool),
-		Verify:  verifyTelegram(dataDir, log),
-		Restart: func() error { return scheduleRestart(restartStop) },
+		Job:      jobs.view,
+		StartJob: jobs.startKind,
+		Forum:    forumView(cat, hub),
+		ForumDo:  forumDo(envPath, cat, hub, pool),
+		Verify:   connectBots(dataDir, log),
+		Restart:  func() error { return scheduleRestart(restartStop) },
 		ApplyUpdate: func(ctx context.Context) error {
 			if err := version.Install(ctx); err != nil {
 				return err
@@ -990,49 +991,6 @@ func publicBase(cfg config.Config) string {
 		}
 	}
 	return cfg.LoopbackURL()
-}
-
-// verifyTelegram tries the values from the setup page with real connections.
-func verifyTelegram(dataDir string, log *slog.Logger) setup.Verifier {
-	return func(ctx context.Context, apiID int, apiHash string, channel int64, tokens []string) (setup.Report, error) {
-		pool, err := tgpool.New(tgpool.Options{
-			APIID: apiID, APIHash: apiHash, ChannelID: channel, Tokens: tokens, Concurrency: 1,
-			SessionDir: filepath.Join(dataDir, "sessions"), Log: log,
-		})
-		if err != nil {
-			return setup.Report{}, err
-		}
-		cctx, cancel := context.WithTimeout(ctx, startupTimeout)
-		defer cancel()
-		pool.Start(cctx)
-		pool.WaitSettled(cctx)
-
-		var report setup.Report
-		for _, st := range pool.Statuses() {
-			name := "@" + st.Username
-			if st.Username == "" {
-				name = fmt.Sprintf("bot %d", st.ID)
-			}
-			switch {
-			case !st.Ready:
-				report.Bots = append(report.Bots, setup.BotReport{Name: name, Error: "cannot read the channel, make it an admin"})
-			case !st.IsAdmin:
-				report.Bots = append(report.Bots, setup.BotReport{Name: name, Error: "is not an admin of the channel"})
-			default:
-				report.Channel = st.ChannelTitle
-				report.Bots = append(report.Bots, setup.BotReport{Name: name, OK: true})
-			}
-		}
-		if pool.ReadyCount() == 0 {
-			return report, nil
-		}
-		files, _, err := scanChannel(cctx, pool)
-		if err != nil {
-			return report, err
-		}
-		report.Videos = len(files)
-		return report, nil
-	}
 }
 
 // reachableAddresses lists how others on the network can reach this machine.
