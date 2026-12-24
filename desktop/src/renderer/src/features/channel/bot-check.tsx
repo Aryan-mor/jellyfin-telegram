@@ -53,9 +53,9 @@ const CheckResult = ({ check }: { check: Check }) => (
 /** The mirror id that stands for the main channel. */
 export const MAIN_CHANNEL = 0;
 
-/** Makes every connected bot that is missing an admin of the main channel. */
-export const promoteMissingBots = () =>
-  ask("/panel/mirrors/check", { id: MAIN_CHANNEL, fix: true }, checkSchema);
+/** Makes one bot an admin of the main channel. */
+export const promoteBot = (bot: number) =>
+  ask("/panel/mirrors/check", { id: MAIN_CHANNEL, fix: true, bot }, checkSchema);
 
 /** Asks Telegram what each bot can do in one channel, and can add the bots that are missing. */
 export const BotCheck = ({ mirrorId }: { mirrorId: number }) => {

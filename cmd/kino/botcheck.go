@@ -16,7 +16,7 @@ import (
 
 // checkBots looks at every bot in the main channel (id 0) or in one mirror. With fix set, a bot that
 // is missing or may not post is made an admin with the signed-in account, and the channel is
-// checked once more.
+// checked once more. A "bot" id in the body limits the fix to that one bot, so its failure is told.
 func checkBots(r *http.Request, cat *catalog.Catalog, pool *tgpool.Pool, users *tguser.Manager, main int64, body map[string]any) (any, error) {
 	if pool == nil {
 		return nil, errors.New("the bots are not running")
@@ -24,6 +24,7 @@ func checkBots(r *http.Request, cat *catalog.Catalog, pool *tgpool.Pool, users *
 	ctx := tguser.Prioritise(r.Context())
 	fix, _ := body["fix"].(bool)
 	id := int64(number(body["id"]))
+	only := int64(number(body["bot"]))
 	channelID, label := int64(0), "main channel"
 	lookup := main
 	if id > 0 {
@@ -47,7 +48,7 @@ func checkBots(r *http.Request, cat *catalog.Catalog, pool *tgpool.Pool, users *
 	if fix {
 		var names []string
 		for _, c := range results {
-			if c.State != tgpool.CheckOK && strings.TrimPrefix(c.Username, "@") != "" {
+			if (only == 0 || c.ID == only) && c.State != tgpool.CheckOK && strings.TrimPrefix(c.Username, "@") != "" {
 				names = append(names, strings.TrimPrefix(c.Username, "@"))
 			}
 		}

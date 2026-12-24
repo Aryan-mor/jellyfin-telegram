@@ -35,6 +35,8 @@ type LiveBot struct {
 	Admin        bool
 	Error        string
 	ChannelTitle string
+	BotTalk      string
+	Inline       string
 	Counters     *Counters
 }
 
@@ -105,6 +107,8 @@ type Options struct {
 	ShareDo func(r *http.Request, action string, body map[string]any) (any, error)
 	// BotCreate starts a background job. action is "create" or "reuse".
 	BotCreate func(r *http.Request, action string, body map[string]any) (any, error)
+	// BotMode turns on one @BotFather switch of a listed bot. It may be nil.
+	BotMode func(r *http.Request, id int64, mode string) error
 	// OnBotAdded is called after a bot token is manually added so background setup (e.g. /setinline) can run.
 	OnBotAdded func(usernames []string)
 	// Job is the latest create job. Nil means none has been wired.
@@ -167,6 +171,7 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("POST /panel/settings", p.guard(p.handleSettings))
 	mux.HandleFunc("POST /panel/ui-language", p.guard(p.handleUILanguage))
 	mux.HandleFunc("POST /panel/bots", p.guard(p.handleBots))
+	mux.HandleFunc("POST /panel/bots/mode", p.guard(p.handleBotMode))
 	mux.HandleFunc("POST /panel/accounts/login", p.guard(p.handleAccountLogin))
 	mux.HandleFunc("POST /panel/accounts/logout", p.guard(p.handleAccountLogout))
 	mux.HandleFunc("POST /panel/accounts/pace", p.guard(p.handleAccountPace))
@@ -281,6 +286,8 @@ type botView struct {
 	Admin     bool      `json:"admin"`
 	Connected bool      `json:"connected"`
 	Error     string    `json:"error,omitempty"`
+	BotTalk   string    `json:"bot_talk,omitempty"`
+	Inline    string    `json:"inline,omitempty"`
 	Counters  *Counters `json:"counters,omitempty"`
 }
 
@@ -1180,6 +1187,8 @@ func (p *panel) snapshot() (state, error) {
 			view.OK = b.OK
 			view.Admin = b.Admin
 			view.Error = b.Error
+			view.BotTalk = b.BotTalk
+			view.Inline = b.Inline
 			view.Counters = b.Counters
 			if b.Name != "" {
 				view.Name = "@" + strings.TrimPrefix(b.Name, "@")

@@ -77,6 +77,8 @@ const bot = (id, name, extra = {}) => ({
   ok: true,
   admin: true,
   connected: true,
+  bot_talk: "on",
+  inline: "on",
   counters: {
     reads: 1200 * id,
     read_bytes: 1_300_000_000 * id,
@@ -164,8 +166,13 @@ export const state = {
   sources: true,
   bots: [
     bot(1, "sample_one_bot"),
-    bot(2, "sample_two_bot"),
-    bot(3, "sample_three_bot", { admin: false, error: "not an admin of the channel" }),
+    bot(2, "sample_two_bot", { bot_talk: "unknown" }),
+    bot(3, "sample_three_bot", {
+      admin: false,
+      error: "not an admin of the channel",
+      bot_talk: "not_owner",
+      inline: "unknown",
+    }),
   ],
   addresses: [
     { url: "http://192.168.1.20:8097" },
@@ -479,6 +486,13 @@ export const changes = {
     state.senders = senders;
     return { ok: true, senders };
   },
+  "/panel/bots/mode": ({ id, mode }) => {
+    const item = state.bots.find((entry) => entry.id === id);
+    if (item) {
+      item[mode] = "on";
+    }
+    return { ok: true };
+  },
   "/panel/bots": ({ add, remove }) => {
     if (add) {
       const id = Number(String(add).split(":")[0]);
@@ -612,11 +626,11 @@ export const changes = {
     });
     return { ok: true };
   },
-  "/panel/mirrors/check": ({ fix }) => {
+  "/panel/mirrors/check": ({ fix, bot: only }) => {
     if (fix) {
       botsFixed = true;
       for (const item of state.bots) {
-        if (item.connected) {
+        if (item.connected && (!only || item.id === only)) {
           item.admin = true;
           item.ok = true;
           item.error = "";

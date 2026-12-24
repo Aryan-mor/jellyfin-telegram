@@ -10,7 +10,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { promoteMissingBots } from "@/features/channel/bot-check";
+import { promoteBot } from "@/features/channel/bot-check";
 import { BotHandle } from "@/features/service/bot-handle";
 import { botName } from "@/features/service/names";
 import { useRefreshState } from "@/features/service/queries";
@@ -18,6 +18,7 @@ import type { Bot } from "@/features/service/schema";
 import { useAction } from "@/hooks/use-action";
 import { t } from "@/lib/i18n";
 import { write } from "@/lib/service";
+import { ModeCell } from "./mode-cell";
 
 const BotStatus = ({ bot: { connected, ok, admin, error } }: { bot: Bot }) => {
   if (!connected) {
@@ -35,12 +36,19 @@ const BotRow = ({ bot, isLast }: { bot: Bot; isLast: boolean }) => {
   const needsAdmin = bot.connected && !(bot.ok && bot.admin);
 
   const makeAdmin = async () => {
-    const result = await promoteMissingBots();
+    const result = await promoteBot(bot.id);
+    await refresh();
     if (result.error !== "") {
       throw new Error(result.error);
     }
-    toast(t("{{name}} is an admin.", { name: botName(bot) }));
-    await refresh();
+    const checked = result.bots.find((item) => item.id === bot.id);
+    if (checked?.state === "ok") {
+      toast(t("{{name}} is an admin.", { name: botName(bot) }));
+    } else if (checked?.state === "offline") {
+      toast(t("{{name}} is not connected yet. Check again in a moment.", { name: botName(bot) }));
+    } else {
+      throw new Error(checked?.detail ?? t("Something went wrong"));
+    }
   };
 
   const remove = async () => {
@@ -67,10 +75,8 @@ const BotRow = ({ bot, isLast }: { bot: Bot; isLast: boolean }) => {
         </div>
       </TableCell>
       <TableCell>
-        <BotStatus bot={bot} />
-      </TableCell>
-      <TableCell className="text-end">
-        <div className="flex justify-end gap-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <BotStatus bot={bot} />
           {needsAdmin && (
             <Button
               size="sm"
@@ -84,19 +90,27 @@ const BotRow = ({ bot, isLast }: { bot: Bot; isLast: boolean }) => {
               {t("Make admin")}
             </Button>
           )}
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={isLast || busy !== null}
-            loading={busy === "remove"}
-            title={isLast ? t("Keep at least one bot") : undefined}
-            onClick={() => {
-              start("remove", remove);
-            }}
-          >
-            {t("Remove")}
-          </Button>
         </div>
+      </TableCell>
+      <TableCell>
+        <ModeCell bot={bot} mode="bot_talk" label={t("Bot-to-bot")} />
+      </TableCell>
+      <TableCell>
+        <ModeCell bot={bot} mode="inline" label={t("Inline search")} />
+      </TableCell>
+      <TableCell className="text-end">
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={isLast || busy !== null}
+          loading={busy === "remove"}
+          title={isLast ? t("Keep at least one bot") : undefined}
+          onClick={() => {
+            start("remove", remove);
+          }}
+        >
+          {t("Remove")}
+        </Button>
       </TableCell>
     </TableRow>
   );
@@ -107,7 +121,9 @@ export const BotTable = ({ bots }: { bots: Bot[] }) => (
     <TableHeader>
       <TableRow>
         <TableHead>{t("Bot")}</TableHead>
-        <TableHead>{t("Status")}</TableHead>
+        <TableHead>{t("Main channel")}</TableHead>
+        <TableHead>{t("Bot-to-bot")}</TableHead>
+        <TableHead>{t("Inline search")}</TableHead>
         <TableHead />
       </TableRow>
     </TableHeader>

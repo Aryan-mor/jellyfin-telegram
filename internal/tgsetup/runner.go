@@ -51,7 +51,7 @@ const MaxBots = 10
 
 // Existing reads a channel that was set up before and takes back the bots this account owns.
 func (r *Runner) Existing(ctx context.Context, channel string) (Found, error) {
-	val, err := r.S.Run(ctx, func(ctx context.Context, api *tg.Client) (any, error) {
+	val, err := r.talk(ctx, func(ctx context.Context, api *tg.Client) (any, error) {
 		ch, err := tguser.ResolveChannelInput(ctx, api, channel)
 		if err != nil {
 			return nil, err
@@ -475,7 +475,7 @@ func (r *Runner) revoke(ctx context.Context, username string, progress Step) (Bo
 
 // Owned lists the bots of the account. It returns ErrNotOwner when there are none.
 func (r *Runner) Owned(ctx context.Context) ([]OwnedBot, error) {
-	val, err := r.S.Run(ctx, func(ctx context.Context, api *tg.Client) (any, error) {
+	val, err := r.talk(ctx, func(ctx context.Context, api *tg.Client) (any, error) {
 		chat, err := newBotFatherChat(ctx, api)
 		if err != nil {
 			return nil, err
@@ -494,7 +494,7 @@ func (r *Runner) once(ctx context.Context, progress Step, fn func(context.Contex
 		progress = func(string, string) {}
 	}
 	for try := 0; ; try++ {
-		val, err := r.S.Run(ctx, fn)
+		val, err := r.talk(ctx, fn)
 		var rl *RateLimitError
 		if errors.As(err, &rl) && try == 0 && rl.Wait <= 5*time.Minute {
 			progress(fmt.Sprintf("@BotFather asked to wait %d seconds", int(rl.Wait.Seconds())), "wait")
@@ -505,6 +505,20 @@ func (r *Runner) once(ctx context.Context, progress Step, fn func(context.Contex
 		}
 		return val, err
 	}
+}
+
+// fatherTalk lets one conversation with @BotFather run at a time. A second one would send /cancel
+// into the middle of the first.
+var fatherTalk = make(chan struct{}, 1)
+
+func (r *Runner) talk(ctx context.Context, fn func(context.Context, *tg.Client) (any, error)) (any, error) {
+	select {
+	case fatherTalk <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-fatherTalk }()
+	return r.S.Run(ctx, fn)
 }
 
 func excludeOwned(owned []OwnedBot, have []string) []OwnedBot {

@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { confirm } from "@/components/confirm";
 import { Button } from "@/components/ui/button";
 import { useAction } from "@/hooks/use-action";
-import { hasChosenLanguage, t } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 import { write } from "@/lib/service";
 import { cn } from "@/lib/utils";
 import { firstAnswers, toSave, type Answers } from "./answers";
@@ -89,7 +89,8 @@ const SignOut = ({ onDone }: { onDone: () => void }) => {
 export const Questions = ({ info }: { info: SetupInfo }) => {
   const { refetch } = useSetupStatus();
   const afterLanguage: StepName = info.found ? "library" : "connect";
-  const [step, setStep] = useState<StepName>(hasChosenLanguage() ? afterLanguage : "language");
+  // Always asked first. A language saved on this computer is only preselected.
+  const [step, setStep] = useState<StepName>("language");
   const [signedIn, setSignedIn] = useState(info.signedIn);
   const [found, setFound] = useState<Found | undefined>(info.found ?? undefined);
   const [channel, setChannel] = useState("");

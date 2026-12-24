@@ -21,6 +21,8 @@ const botSchema = z.object({
   admin: flag,
   connected: flag,
   error: text,
+  botTalk: text,
+  inline: text,
   counters: countersSchema.nullish(),
 });
 

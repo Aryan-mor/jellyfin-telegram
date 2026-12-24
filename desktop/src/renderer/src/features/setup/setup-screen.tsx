@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { KinoLogo } from "@/components/kino-logo";
+import { LanguageMenu } from "@/components/layout/language-menu";
 import { ErrorNote } from "@/components/page";
 import { Card, CardContent } from "@/components/ui/card";
 import { WaitingScreen } from "@/components/waiting-screen";
@@ -18,6 +19,7 @@ const Frame = ({ children }: { children: ReactNode }) => (
         <p>
           <span className="font-semibold text-foreground">Kino</span> {t("First-time setup")}
         </p>
+        <LanguageMenu inSetup />
       </div>
       <Card className="py-6">
         <CardContent>{children}</CardContent>

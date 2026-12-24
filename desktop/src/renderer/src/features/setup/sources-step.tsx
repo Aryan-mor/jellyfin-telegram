@@ -3,6 +3,7 @@ import type { z } from "zod";
 import { Notice } from "@/components/notice";
 import { EmptyNote, Row, Section } from "@/components/page";
 import { Pages } from "@/components/pages";
+import { StatusBadge } from "@/components/status-badge";
 import { TelegramLink } from "@/components/telegram-link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,7 +12,7 @@ import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { discoverSchema } from "@/features/sources/schema";
 import { messageOf, useAction } from "@/hooks/use-action";
 import { joined } from "@/lib/format";
-import { t } from "@/lib/i18n";
+import { isolated, t } from "@/lib/i18n";
 import { ask } from "@/lib/service";
 import type { Answers } from "./answers";
 import { Step, StepActions } from "./step";
@@ -26,6 +27,47 @@ const inviteLink = (raw: string) => {
 
 const channelsOf = (answers: Answers, kind: Kind) =>
   kind === "news" ? answers.newsChannels : answers.directChannels;
+
+interface SuggestionActionProps {
+  channel: string;
+  added: boolean;
+  disabled: boolean;
+  onAdd: (channel: string) => void;
+  onRemove: (channel: string) => void;
+}
+
+/** The chosen channels are listed far below, so the row itself says that it was added. */
+const SuggestionAction = ({ channel, added, disabled, onAdd, onRemove }: SuggestionActionProps) => {
+  if (added) {
+    return (
+      <div className="flex items-center justify-end gap-2">
+        <StatusBadge tone="ok">{t("Added")}</StatusBadge>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            onRemove(channel);
+          }}
+        >
+          {t("Remove")}
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      // A channel behind an invite link cannot be read without joining it.
+      disabled={disabled || inviteLink(channel)}
+      onClick={() => {
+        onAdd(channel);
+      }}
+    >
+      {t("Add")}
+    </Button>
+  );
+};
 
 const KindBlock = ({
   kind,
@@ -72,6 +114,10 @@ const KindBlock = ({
 
   const setChannels = (next: string[]) => {
     onChange(kind === "news" ? { newsChannels: next } : { directChannels: next });
+  };
+
+  const removeChannel = (channel: string) => {
+    setChannels(channels.filter((item) => item !== channel));
   };
 
   const addChannel = (raw: string) => {
@@ -146,30 +192,27 @@ const KindBlock = ({
                   <TableBody>
                     {found.items.map((item) => (
                       <TableRow key={item.ref}>
-                        <TableCell>
+                        <TableCell className="wrap-anywhere whitespace-normal">
                           <div className="flex items-center gap-1 font-medium">
                             <span>{item.title === "" ? item.ref : item.title}</span>
                             <TelegramLink username={item.ref} />
                           </div>
                           <div className="text-xs text-muted-foreground">
                             {joined([
-                              item.ref,
+                              isolated(item.ref),
                               String(item.score),
                               t("{{count}} members", { count: item.members }),
                             ])}
                           </div>
                         </TableCell>
                         <TableCell className="text-end">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={item.ref.startsWith("+") || busy !== null}
-                            onClick={() => {
-                              addChannel(item.ref);
-                            }}
-                          >
-                            {t("Add")}
-                          </Button>
+                          <SuggestionAction
+                            channel={item.ref}
+                            added={channels.includes(item.ref)}
+                            disabled={busy !== null}
+                            onAdd={addChannel}
+                            onRemove={removeChannel}
+                          />
                         </TableCell>
                       </TableRow>
                     ))}
@@ -223,7 +266,7 @@ const KindBlock = ({
                       size="sm"
                       variant="ghost"
                       onClick={() => {
-                        setChannels(channels.filter((item) => item !== channel));
+                        removeChannel(channel);
                       }}
                     >
                       {t("Remove")}

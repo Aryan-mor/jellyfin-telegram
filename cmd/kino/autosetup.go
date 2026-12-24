@@ -301,7 +301,21 @@ func (a *autoSetup) TalkToBot(ctx context.Context, username, text string, wait t
 	if err != nil {
 		return "", err
 	}
-	return users.TalkToBot(ctx, username, text, wait)
+	// The setup Manager has no channel, so no account counts as free to post. Name one instead.
+	id := firstConnected(users.Views())
+	if id == 0 {
+		return "", errors.New("sign in first")
+	}
+	return users.TalkToBot(tguser.WithUser(ctx, id), username, text, wait)
+}
+
+func firstConnected(views []tguser.View) int64 {
+	for _, v := range views {
+		if v.Connected {
+			return v.UserID
+		}
+	}
+	return 0
 }
 
 func (a *autoSetup) stopLocked() {

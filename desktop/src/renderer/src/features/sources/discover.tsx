@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { messageOf, useAction } from "@/hooks/use-action";
 import { joined } from "@/lib/format";
-import { t } from "@/lib/i18n";
+import { isolated, t } from "@/lib/i18n";
 import { ask, write } from "@/lib/service";
 import { useSources } from "./queries";
 import { discoverSchema, type SourcesKind } from "./schema";
@@ -28,13 +28,13 @@ const SuggestionRow = ({ item, tag }: { item: Suggestion; tag: string }) => {
   };
   return (
     <TableRow>
-      <TableCell>
+      <TableCell className="wrap-anywhere whitespace-normal">
         <div className="flex items-center gap-1 font-medium">
           <span>{title === "" ? ref : title}</span>
           <TelegramLink username={ref} />
         </div>
         <div className="text-xs text-muted-foreground">
-          {joined([ref, String(score), t("{{count}} members", { count: members })])}
+          {joined([isolated(ref), String(score), t("{{count}} members", { count: members })])}
         </div>
       </TableCell>
       <TableCell className="text-end">

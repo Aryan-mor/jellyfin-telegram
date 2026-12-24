@@ -101,17 +101,28 @@ func (m botMode) enable(ctx context.Context, users botAccounts, state botModeSta
 	if have, err := state.StateValue(ctx, key); err == nil && have == notOurs {
 		return
 	}
-	err := m.asOwner(ctx, users, bot)
-	switch {
+	switch err := m.apply(ctx, users, state, bot); {
 	case err == nil:
 		log.Info(m.name+" on", "bot", bot)
-		_ = state.SetStateValue(ctx, key, "on")
 	case errors.Is(err, tgsetup.ErrNotOwner):
 		log.Info(m.name+" left alone, no signed-in account owns the bot", "bot", bot)
-		_ = state.SetStateValue(ctx, key, notOurs)
 	default:
 		log.Warn(m.name, "bot", bot, "err", err)
 	}
+}
+
+// apply turns the mode on now, whatever was noted before, and notes the outcome. A failure that may
+// pass is not noted.
+func (m botMode) apply(ctx context.Context, users botAccounts, state botModeState, bot string) error {
+	key := m.key + strings.ToLower(bot)
+	err := m.asOwner(ctx, users, bot)
+	switch {
+	case err == nil:
+		_ = state.SetStateValue(ctx, key, "on")
+	case errors.Is(err, tgsetup.ErrNotOwner):
+		_ = state.SetStateValue(ctx, key, "no:"+accountIDs(users))
+	}
+	return err
 }
 
 // asOwner asks every account in turn, because any of them may own the bot. ErrNotOwner means that

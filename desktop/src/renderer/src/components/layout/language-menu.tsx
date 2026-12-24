@@ -22,12 +22,23 @@ const choose = async (language: UiLanguage) => {
   }
 };
 
-export const LanguageMenu = () => (
+/**
+ * In setup the button has words, always in English so it can be found after a wrong choice, and
+ * the choice is saved with the other answers.
+ */
+export const LanguageMenu = ({ inSetup = false }: { inSetup?: boolean }) => (
   <DropdownMenu>
     <DropdownMenuTrigger asChild>
-      <Button variant="ghost" size="icon" aria-label={t("Language")}>
-        <Languages />
-      </Button>
+      {inSetup ? (
+        <Button variant="ghost" size="sm" className="ms-auto" lang="en" dir="ltr">
+          <Languages />
+          Change language
+        </Button>
+      ) : (
+        <Button variant="ghost" size="icon" aria-label={t("Language")}>
+          <Languages />
+        </Button>
+      )}
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end">
       <DropdownMenuRadioGroup value={useUiLanguage()}>
@@ -36,7 +47,11 @@ export const LanguageMenu = () => (
             key={code}
             value={code}
             onSelect={() => {
-              void choose(code);
+              if (inSetup) {
+                setUiLanguage(code);
+              } else {
+                void choose(code);
+              }
             }}
           >
             {native}

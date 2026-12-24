@@ -656,6 +656,7 @@ func settingsPanel(envPath, dataDir string, wizard *setup.Wizard, pool *tgpool.P
 		MirrorCreate: jobs.mirrorCreate(cat, pool, users, envPath, channel),
 		BotCreate:    jobs.botCreate(users, envPath, channel),
 		ShareDo:      newLibraryShare(users, ctl, jobs, cat, news, channel, homeChannel, envPath).do,
+		BotMode:      setBotMode(pool, users, cat),
 		OnBotAdded: func(usernames []string) {
 			if users == nil {
 				return
@@ -716,7 +717,13 @@ func settingsPanel(envPath, dataDir string, wizard *setup.Wizard, pool *tgpool.P
 				if st.Err != nil {
 					msg = st.Err.Error()
 				}
+				var accounts botAccounts
+				if users != nil {
+					accounts = users
+				}
+				talk, inline := botModeStatuses(context.Background(), accounts, cat, st)
 				out = append(out, panel.LiveBot{
+					BotTalk: talk, Inline: inline,
 					ID: st.ID, Name: st.Username, OK: st.Ready && st.IsAdmin, Admin: st.IsAdmin, Error: msg,
 					ChannelTitle: st.ChannelTitle, Counters: counts[st.ID],
 				})
