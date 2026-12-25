@@ -761,5 +761,22 @@
   "{{size}} to free once uploaded": "{{size}} yüklendikten sonra ücretsiz",
   "{{title}} is no longer searched. Files in the library stay.": "{{title}} artık aranmaz. Kitaplıktaki dosyalar kalır.",
   "≤ 480p": "≤ 480p",
-  "4K ≤": "4K ≤"
+  "4K ≤": "4K ≤",
+  "Cache": "Önbellek",
+  "Parts of videos kept on this computer, so they are not downloaded twice.": "Videoların iki kez indirilmemesi için bu bilgisayarda tutulan parçaları.",
+  "Limits": "Sınırlar",
+  "Largest size": "En büyük boyut",
+  "The oldest videos are deleted first.": "Önce en eski videolar silinir.",
+  "Delete when not watched for": "Şu süre izlenmezse sil",
+  "Never": "Asla",
+  "By type": "Türe göre",
+  "{{used}} of {{limit}} used": "{{limit}} içinden {{used}} kullanıldı",
+  "everything": "her şey",
+  "Delete all": "Tümünü sil",
+  "Other": "Diğer",
+  "By title": "Başlığa göre",
+  "Nothing is cached.": "Önbellekte bir şey yok.",
+  "Delete from the cache?": "Önbellekten silinsin mi?",
+  "This deletes {{what}} ({{size}}) from the cache. The videos stay in Telegram and are downloaded again when you watch them.": "{{what}} ({{size}}) önbellekten silinir. Videolar Telegram’da kalır ve izlediğinizde yeniden indirilir.",
+  "Freed {{size}}": "{{size}} boşaltıldı"
 }

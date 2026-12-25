@@ -143,7 +143,10 @@ func (b *builtin) panel(cfg config.Config, cache *blockstore.Store) setup.Mounte
 		&seerrapi.Panel{
 			Service: b.queue, URLs: func() []string { return reachableAddresses(cfg.GatewayListen) },
 			Login: b.login.Get,
-			Cache: func() (int64, int64) { return cache.Used(), cfg.CacheBytes },
+			Cache: func() (int64, int64) {
+				limit, _ := cache.Limits()
+				return cache.Total(), limit
+			},
 		},
 		&jfapi.Panel{Server: b.api, Login: b.login},
 	}

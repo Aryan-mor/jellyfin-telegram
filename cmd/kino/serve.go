@@ -20,6 +20,7 @@ import (
 	"github.com/Aryan-mor/kino/internal/actlog"
 	"github.com/Aryan-mor/kino/internal/autoupload"
 	"github.com/Aryan-mor/kino/internal/blockstore"
+	"github.com/Aryan-mor/kino/internal/cachepanel"
 	"github.com/Aryan-mor/kino/internal/catalog"
 	"github.com/Aryan-mor/kino/internal/chanindex"
 	"github.com/Aryan-mor/kino/internal/config"
@@ -181,6 +182,8 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 	if err != nil {
 		return fmt.Errorf("open cache: %w", err)
 	}
+	store.SetLimits(cfg.CacheBytes, cfg.CacheExpire)
+	go sweepCache(ctx, store, log)
 
 	streamBase := cfg.GatewayPublicURL
 	if streamBase == "" {
@@ -342,10 +345,13 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 	tagIndex := startHashIndex(ctx, cfg, cat, pool, users, log)
 	channelIndex := startChannelIndex(ctx, cfg, cat, pool, sources, news, users, log)
 	var asked *requestQueue
-	var requests setup.Mounter
-	requests = backups
+	cached := &cachepanel.Panel{Store: store, Catalogs: []cachepanel.Catalog{cat}, EnvPath: envPath}
+	if homeCat != nil {
+		cached.Catalogs = append(cached.Catalogs, homeCat)
+	}
+	requests := mounters{cached, backups}
 	if own != nil {
-		asked, requests = own.asked, mounters{own.panel(cfg, store), backups}
+		asked, requests = own.asked, append(requests, own.panel(cfg, store))
 	}
 	search := startSearch(cfg, envPath, cat, sources, users, tagIndex, news, asked, log)
 	if seerrTarget != nil {
@@ -1482,6 +1488,25 @@ func archiveLoop(ctx context.Context, cfg config.Config, cat *catalog.Catalog, p
 	jobs.Go(func() { repeatWork(ctx, archiveIdle, drain(w.RunWhole)) })
 	jobs.Go(func() { repeatWork(ctx, reconcileEvery, verify) })
 	jobs.Wait()
+}
+
+// sweepEvery is how often unused video blocks are looked for.
+const sweepEvery = time.Hour
+
+// sweepCache runs also while automatic work is paused, because it only frees this disk.
+func sweepCache(ctx context.Context, store *blockstore.Store, log *slog.Logger) {
+	tick := time.NewTicker(sweepEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		if freed := store.Sweep(); freed > 0 {
+			log.Info("unused video cache deleted", "bytes", freed)
+		}
+	}
 }
 
 // repeatWork runs a job at once and then at every interval, until ctx ends. It does nothing while

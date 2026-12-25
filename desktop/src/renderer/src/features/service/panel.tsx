@@ -10,6 +10,7 @@ import { AutoFilterPage } from "@/features/auto-filter/auto-filter-page";
 import { AwayPage } from "@/features/away/away-page";
 import { BackupPage } from "@/features/backup/backup-page";
 import { BotsPage } from "@/features/bots/bots-page";
+import { CachePage } from "@/features/cache/cache-page";
 import { ChannelPage } from "@/features/channel/channel-page";
 import { ConnectionPage } from "@/features/connection/connection-page";
 import { HomeVideosPage } from "@/features/home-videos/home-videos-page";
@@ -90,6 +91,7 @@ export const Panel = ({ serviceVersion }: { serviceVersion: string }) => {
               <Route path="addresses" element={<AwayPage />} />
               <Route path="telegram-api" element={<TelegramApiPage />} />
               <Route path="backup" element={<BackupPage />} />
+              <Route path="cache" element={<CachePage />} />
             </Route>
             <Route path="local-files" element={<LocalFilesPage />} />
             <Route path="upload-pace" element={<UploadPacePage />} />
