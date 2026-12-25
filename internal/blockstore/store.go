@@ -61,7 +61,8 @@ type Usage struct {
 	LastUsed time.Time
 }
 
-// Open loads the existing blocks below dir.
+// Open loads the existing blocks below dir. SetLimits then applies the limits, so that expired
+// blocks go before fresh ones make room for them.
 func Open(dir string, maxBytes int64) (*Store, error) {
 	s := &Store{dir: dir, maxBytes: maxBytes, index: map[key]*entry{}, lru: list.New(), pins: list.New(), docPins: map[int64]int{}}
 	for _, kind := range []string{"pin", "lru"} {
@@ -78,7 +79,6 @@ func Open(dir string, maxBytes int64) (*Store, error) {
 		found = append(found, entries...)
 	}
 	s.restore(found)
-	s.evict()
 	return s, nil
 }
 
@@ -207,6 +207,10 @@ func (s *Store) Clear(match func(doc int64) bool) int64 {
 func (s *Store) Sweep() int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.sweep()
+}
+
+func (s *Store) sweep() int64 {
 	if s.maxIdle <= 0 {
 		return 0
 	}
@@ -217,10 +221,10 @@ func (s *Store) Sweep() int64 {
 // SetLimits changes the size limit and how long an unused block is kept, and applies both at once.
 func (s *Store) SetLimits(maxBytes int64, maxIdle time.Duration) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.maxBytes, s.maxIdle = maxBytes, maxIdle
+	s.sweep()
 	s.evict()
-	s.mu.Unlock()
-	s.Sweep()
 }
 
 // Limits returns what SetLimits last set.

@@ -82,6 +82,7 @@ func TestPinnedBlocksSurviveEvictionAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	reopened.SetLimits(25, 0)
 	got, ok := reopened.Get(7, 0)
 	if !ok || !bytes.Equal(got, block('p', 10)) {
 		t.Fatal("pinned block lost across restart")
@@ -178,5 +179,23 @@ func TestPinsAreLimitedAndUnusedBlocksExpire(t *testing.T) {
 	s.SetLimits(1000, 24*time.Hour)
 	if s.Total() != 0 {
 		t.Fatalf("unused blocks were kept: %d bytes", s.Total())
+	}
+}
+
+func TestExpiredBlocksGoBeforeFreshOnes(t *testing.T) {
+	s, err := Open(t.TempDir(), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range int64(2) {
+		if err := s.Put(1, i, block('a', 10)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.index[key{1, 0}].used = time.Now().Add(-48 * time.Hour)
+	s.lru.MoveToFront(s.index[key{1, 0}].elem) // eviction alone would now drop block 1
+	s.SetLimits(10, 24*time.Hour)
+	if s.Has(1, 0) || !s.Has(1, 1) {
+		t.Fatal("a fresh block made room for an expired one")
 	}
 }
