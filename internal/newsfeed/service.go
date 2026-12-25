@@ -571,11 +571,11 @@ func (s *Service) one(ctx context.Context, src catalog.Source, hit tguser.StartH
 		if ok, _ := set.rules().Wanted(p); !ok {
 			continue
 		}
-		same, err := s.Cat.CopiedFile(ctx, p.Name, p.Size)
+		have, err := s.has(ctx, p)
 		if err != nil {
 			return err
 		}
-		if same {
+		if have {
 			continue
 		}
 		if tag := naming.BaseTag(naming.LookupTag(naming.Parse(p.Name, p.Caption))); tag != "" && s.InReady != nil {
@@ -620,6 +620,15 @@ func (s *Service) one(ctx context.Context, src catalog.Source, hit tguser.StartH
 		return s.sleep(ctx, time.Duration(set.PauseSeconds)*time.Second)
 	}
 	return nil
+}
+
+// has reports that the library already has the file: the same Telegram document, or one with the
+// same name and size.
+func (s *Service) has(ctx context.Context, p tguser.Post) (bool, error) {
+	if done, err := s.Cat.CopiedDoc(ctx, p.DocID); err != nil || done {
+		return done, err
+	}
+	return s.Cat.CopiedFile(ctx, p.Name, p.Size)
 }
 
 func (s *Service) forward(ctx context.Context, src catalog.Source, row catalog.NewsLink, posts []tguser.Post) error {

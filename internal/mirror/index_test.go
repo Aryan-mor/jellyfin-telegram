@@ -2,6 +2,8 @@ package mirror
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -97,5 +99,60 @@ func TestAMirrorIsListedOnceADayWhenItChanged(t *testing.T) {
 	publish()
 	if len(channel.sent) != 2 || !slices.Equal(channel.deleted, []int{151}) {
 		t.Errorf("%d indexes, deleted %v", len(channel.sent), channel.deleted)
+	}
+}
+
+func TestAFileTheMirrorHasIsNotCopiedAgain(t *testing.T) {
+	ctx := context.Background()
+	cat, err := catalog.Open(filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cat.Close()
+	// Messages 1 and 3 are the same file, 2 is in the mirror without a record, as after a restore.
+	for message, doc := range map[int]int64{1: 10, 2: 20, 3: 10} {
+		f := media.File{MessageID: message, ChannelID: 9, DocID: doc, Size: 1, MIME: "video/mp4",
+			FileName: "Heat.1995.mkv", RelPath: fmt.Sprintf("Movies/%d.strm", message), Date: time.Unix(1, 0)}
+		if err := cat.Put(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := cat.AddMirror(ctx, 50, 7, "Films", []string{"movie"}); err != nil {
+		t.Fatal(err)
+	}
+	channel := &fakeChannels{messages: map[int]media.Message{}, sent: map[int]mirrorindex.Index{}, t: t}
+	channel.video(20)
+	channel.video(30)
+	channel.messages[21] = media.Message{ID: 21, Exists: true, Attachment: &media.Attachment{MessageID: 21, DocID: 31, Size: 10, ReplyTo: 20}}
+	// Message 4 has its subtitle archive 5, and both are in the mirror without records.
+	if err := cat.Put(ctx, media.File{MessageID: 4, ChannelID: 9, DocID: 30, Size: 1, MIME: "video/mp4",
+		FileName: "Ran.1985.mkv", RelPath: "Movies/4.strm", Date: time.Unix(1, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cat.PutAttachment(ctx, media.Attachment{MessageID: 5, DocID: 31, Size: 10, FileName: "jftg-subs-fa-30.zip", ReplyTo: 4}); err != nil {
+		t.Fatal(err)
+	}
+	key, err := sign.LoadOrCreate(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var copied []int
+	s := &Service{Cat: cat, Log: slog.New(slog.DiscardHandler), Indexes: &Indexes{Channels: channel, Key: key},
+		Copy: func(_ context.Context, message int, _ int64, _ int) (int, error) {
+			copied = append(copied, message)
+			return 100 + message, nil
+		}}
+
+	for range 3 {
+		if err := s.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if !slices.Equal(copied, []int{1}) {
+		t.Errorf("copied %v", copied)
+	}
+	if left, err := cat.Unmirrored(ctx, 1); err != nil || len(left) != 0 {
+		t.Errorf("left %v, %v", left, err)
 	}
 }

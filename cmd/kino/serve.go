@@ -389,11 +389,14 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 	entry.Set(front.Handler(options))
 	go local.Run(ctx)
 	go personal.Run(ctx)
+	// After a restore the library is behind the channel until the first sync, and copying from other
+	// channels before that would post files the channel already has.
+	synced := make(chan struct{})
 	if sources != nil {
-		go sources.Run(ctx)
+		go afterSync(ctx, restored != nil, synced, sources.Run)
 	}
 	if news != nil {
-		go news.Run(ctx)
+		go afterSync(ctx, restored != nil, synced, news.Run)
 	}
 	var direct directOnboard
 	if sources != nil {
@@ -538,7 +541,6 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 		idx.KeepUnmatched()
 	}
 	added := startBotInbox(ctx, cfg, envPath, pool, cat, users, hub, idx, resolver, turn, log)
-	synced := make(chan struct{})
 	loopDone := make(chan struct{})
 	go func() {
 		defer close(loopDone)
@@ -1519,6 +1521,18 @@ func syncHome(ctx context.Context, idx *indexer.Indexer, log *slog.Logger) {
 	if _, err := idx.Reconcile(ctx); err != nil && ctx.Err() == nil {
 		log.Warn("home reconcile failed", "err", err)
 	}
+}
+
+// afterSync runs a service at once, or, when wait is set, after the channel was synced.
+func afterSync(ctx context.Context, wait bool, synced <-chan struct{}, run func(context.Context)) {
+	if wait {
+		select {
+		case <-ctx.Done():
+			return
+		case <-synced:
+		}
+	}
+	run(ctx)
 }
 
 func syncLoop(parent context.Context, cfg config.Config, idx, homeIdx *indexer.Indexer, files preparer, pool *tgpool.Pool, cat *catalog.Catalog, sent <-chan struct{}, synced chan<- struct{}, log *slog.Logger) {

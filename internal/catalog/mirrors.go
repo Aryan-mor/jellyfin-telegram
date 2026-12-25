@@ -68,6 +68,7 @@ func (m Mirror) Wants(section string) bool {
 // MirrorItem is a main-channel file that may still need copying.
 type MirrorItem struct {
 	MessageID int
+	DocID     int64
 	FileName  string
 	Caption   string
 	MIME      string
@@ -267,7 +268,7 @@ func (c *Catalog) MirrorSent(ctx context.Context, id int64) (int, error) {
 // Unmirrored returns main-channel files that have not been copied to this mirror yet.
 func (c *Catalog) Unmirrored(ctx context.Context, id int64) ([]MirrorItem, error) {
 	rows, err := c.db.QueryContext(ctx, `
-		SELECT message_id, file_name, caption, mime, width, height FROM files f
+		SELECT message_id, doc_id, file_name, caption, mime, width, height FROM files f
 		WHERE NOT EXISTS (SELECT 1 FROM mirror_sent s WHERE s.mirror_id=? AND s.message_id=f.message_id)
 		ORDER BY message_id`, id)
 	if err != nil {
@@ -277,7 +278,7 @@ func (c *Catalog) Unmirrored(ctx context.Context, id int64) ([]MirrorItem, error
 	var out []MirrorItem
 	for rows.Next() {
 		var it MirrorItem
-		if err := rows.Scan(&it.MessageID, &it.FileName, &it.Caption, &it.MIME, &it.Width, &it.Height); err != nil {
+		if err := rows.Scan(&it.MessageID, &it.DocID, &it.FileName, &it.Caption, &it.MIME, &it.Width, &it.Height); err != nil {
 			return nil, err
 		}
 		out = append(out, it)
@@ -293,6 +294,13 @@ func (c *Catalog) MarkSent(ctx context.Context, mirrorID int64, messageID, destI
 		ON CONFLICT(mirror_id, message_id) DO UPDATE SET dest_id=excluded.dest_id`,
 		mirrorID, messageID, destID)
 	return err
+}
+
+// LastMirrored is the newest message of the mirror that a copy is recorded for, or zero.
+func (c *Catalog) LastMirrored(ctx context.Context, mirrorID int64) (int, error) {
+	var last int
+	err := c.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(dest_id),0) FROM mirror_sent WHERE mirror_id=?`, mirrorID).Scan(&last)
+	return last, err
 }
 
 // ArchiveOf returns the subtitle archive that answers a message. A row written right after the
@@ -313,6 +321,7 @@ func (c *Catalog) ArchiveOf(ctx context.Context, messageID int) (media.Attachmen
 // video inside the mirror so the archive can be posted as a reply to it.
 type LateArchive struct {
 	MessageID int
+	DocID     int64
 	ReplyTo   int
 }
 
@@ -321,7 +330,7 @@ type LateArchive struct {
 // when Telegram did not report one.
 func (c *Catalog) UnmirroredArchives(ctx context.Context, id int64) ([]LateArchive, error) {
 	rows, err := c.db.QueryContext(ctx, `
-		SELECT a.message_id, v.dest_id FROM attachments a
+		SELECT a.message_id, a.doc_id, v.dest_id FROM attachments a
 		JOIN mirror_sent v ON v.mirror_id=? AND v.message_id=a.reply_to
 		WHERE a.doc_id<>0 AND a.file_name LIKE 'jftg-subs-%'
 		  AND NOT EXISTS (SELECT 1 FROM mirror_sent s WHERE s.mirror_id=? AND s.message_id=a.message_id)
@@ -333,7 +342,7 @@ func (c *Catalog) UnmirroredArchives(ctx context.Context, id int64) ([]LateArchi
 	var out []LateArchive
 	for rows.Next() {
 		var a LateArchive
-		if err := rows.Scan(&a.MessageID, &a.ReplyTo); err != nil {
+		if err := rows.Scan(&a.MessageID, &a.DocID, &a.ReplyTo); err != nil {
 			return nil, err
 		}
 		out = append(out, a)

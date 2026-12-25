@@ -71,7 +71,7 @@ func (x *Indexes) publish(ctx context.Context, cat *catalog.Catalog, m catalog.M
 			x.retry[m.ID] = now.Add(indexRetry)
 		}
 	}()
-	index, err := x.read(ctx, m.ChannelID)
+	index, err := x.read(ctx, m.ChannelID, 1)
 	if err != nil || len(index.Entries) == 0 {
 		return err
 	}
@@ -112,12 +112,12 @@ func lastPosted(ctx context.Context, cat *catalog.Catalog, key string, channelID
 	return last, nil
 }
 
-// read lists the files of a channel from the channel itself, so that nothing in it is left out and
-// nothing from this computer gets in.
-func (x *Indexes) read(ctx context.Context, channelID int64) (mirrorindex.Index, error) {
+// read lists the files of a channel from message first on, from the channel itself, so that nothing
+// in it is left out and nothing from this computer gets in.
+func (x *Indexes) read(ctx context.Context, channelID int64, first int) (mirrorindex.Index, error) {
 	var entries []mirrorindex.Entry
 	top := 0
-	for start, empty := 1, 0; empty < indexWindow; start += indexBatch {
+	for start, empty := first, 0; empty < indexWindow; start += indexBatch {
 		ids := make([]int, indexBatch)
 		for i := range ids {
 			ids[i] = start + i

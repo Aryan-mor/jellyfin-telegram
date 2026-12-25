@@ -348,6 +348,11 @@ Each post is read live, and one that is another file than listed drops the index
 The signature does not say who owns the key, and the owner of a mirror can sign any list, because the key is
 on their computer. What a false list can do is leave files out. It cannot add one.
 
+A file is copied into a mirror once, told by its Telegram document id. The record of copies can be behind
+the channel, as after a restored backup, so after a start the mirror is read from the last recorded copy, and
+what it already has is recorded instead of copied. After a restore, copying from other channels also waits
+until the library channel is synced.
+
 ## Shared library
 
 Off by default (`SIGNED_LIBRARY`). Several installations, each with its own Jellyfin and bots, can read one

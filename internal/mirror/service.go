@@ -53,6 +53,8 @@ type Service struct {
 	Settings string
 	// Indexes posts the list of files of a mirror that is up to date. Nil posts none.
 	Indexes *Indexes
+	// held caches, by mirror channel, the files the channel already has.
+	held map[int64]map[int64]int
 	// replaced remembers a mirror that was just replaced or that failed to be replaced, so a banned
 	// channel does not create a new one on every pass.
 	replaced map[int64]time.Time
@@ -106,6 +108,14 @@ func (s *Service) one(ctx context.Context, m catalog.Mirror) error {
 			s.log().Warn("cannot post the index of a mirror", "channel", m.Title, "err", err)
 		}
 	}
+	held, err := s.holdings(ctx, m)
+	if err != nil {
+		// A channel that is gone is left to the copy, which replaces it.
+		if !channelGone(err) {
+			return s.Cat.SetMirrorError(ctx, m.ID, err.Error())
+		}
+		held = map[int64]int{}
+	}
 	items, err := s.Cat.Unmirrored(ctx, m.ID)
 	if err != nil {
 		return err
@@ -116,7 +126,9 @@ func (s *Service) one(ctx context.Context, m catalog.Mirror) error {
 	if s.Settings != "" {
 		sel = indexqual.Load(s.Settings)
 	}
-	push := func(reply int, ids ...int) {
+	// planned keeps one file from going twice in a pass, when the library has it twice.
+	planned := map[int64]bool{}
+	push := func(reply int, docs []int64, ids ...int) {
 		if room <= 0 || len(ids) == 0 {
 			return
 		}
@@ -125,12 +137,20 @@ func (s *Service) one(ctx context.Context, m catalog.Mirror) error {
 		} else {
 			ids = append([]int(nil), ids...)
 		}
-		units = append(units, copyUnit{ids: ids, reply: reply})
+		units = append(units, copyUnit{ids: ids, docs: docs, reply: reply})
+		for _, doc := range docs {
+			planned[doc] = doc != 0
+		}
 		room -= len(ids)
 	}
 	for _, it := range items {
 		if room <= 0 {
 			break
+		}
+		if done, err := s.adopt(ctx, m.ID, held, it.MessageID, it.DocID); err != nil {
+			return err
+		} else if done || planned[it.DocID] {
+			continue
 		}
 		kind := naming.Section(it.FileName, it.Caption, it.MIME)
 		if !m.Wants(kind) {
@@ -145,7 +165,7 @@ func (s *Service) one(ctx context.Context, m catalog.Mirror) error {
 		// A video that names a subtitle archive waits until that archive is stored, then both go
 		// in one unit. The archive is forwarded as a reply to the video, so an index of the mirror
 		// can find it on the video.
-		ids := []int{it.MessageID}
+		ids, docs := []int{it.MessageID}, []int64{it.DocID}
 		if meta, ok := sign.ParseCaption(it.Caption); ok && meta.Subs == "yes" {
 			archive, hasArchive, err := s.Cat.ArchiveOf(ctx, it.MessageID)
 			if err != nil {
@@ -154,9 +174,9 @@ func (s *Service) one(ctx context.Context, m catalog.Mirror) error {
 			if !hasArchive {
 				continue
 			}
-			ids = append(ids, archive.MessageID)
+			ids, docs = append(ids, archive.MessageID), append(docs, archive.DocID)
 		}
-		push(0, ids...)
+		push(0, docs, ids...)
 	}
 	if room > 0 {
 		late, err := s.Cat.UnmirroredArchives(ctx, m.ID)
@@ -167,11 +187,16 @@ func (s *Service) one(ctx context.Context, m catalog.Mirror) error {
 			if room <= 0 {
 				break
 			}
-			push(a.ReplyTo, a.MessageID)
+			if done, err := s.adopt(ctx, m.ID, held, a.MessageID, a.DocID); err != nil {
+				return err
+			} else if done || planned[a.DocID] {
+				continue
+			}
+			push(a.ReplyTo, []int64{a.DocID}, a.MessageID)
 		}
 	}
 	var failed string
-	if err := s.dispatch(ctx, m, units, &failed); err != nil {
+	if err := s.dispatch(ctx, m, units, held, &failed); err != nil {
 		return err
 	}
 
@@ -182,13 +207,15 @@ func (s *Service) one(ctx context.Context, m catalog.Mirror) error {
 // reply is a message already in the mirror. The archive of a video copied earlier uses it.
 // Inside a unit, each message after the first replies to the message just copied.
 type copyUnit struct {
-	ids   []int
+	ids []int
+	// docs are the files of ids, in the same order.
+	docs  []int64
 	reply int
 }
 
 // dispatch runs each unit on its own. A unit is one video and, when it is already stored, its
 // subtitle archive. The archive is a reply to that video. Units run together up to Width.
-func (s *Service) dispatch(ctx context.Context, m catalog.Mirror, units []copyUnit, failed *string) error {
+func (s *Service) dispatch(ctx context.Context, m catalog.Mirror, units []copyUnit, held map[int64]int, failed *string) error {
 	if len(units) == 0 {
 		return nil
 	}
@@ -235,6 +262,9 @@ func (s *Service) dispatch(ctx context.Context, m catalog.Mirror, units []copyUn
 				if err := s.Cat.MarkSent(gctx, m.ID, id, dest); err != nil {
 					return err
 				}
+				mu.Lock()
+				held[unit.docs[i]] = dest
+				mu.Unlock()
 				s.log().Info("mirrored", "channel", m.Title, "message", id, "dest", dest, "reply", reply)
 				reply = dest
 			}
