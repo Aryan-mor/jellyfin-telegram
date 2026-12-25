@@ -19,6 +19,9 @@ from Telegram through a pool of bots and sends it to the app as it is, with seek
 
 Where this is going is in [PLAN.md](PLAN.md).
 
+Kino was formerly jellyfin-telegram. An old jellyfin-telegram install does not update to Kino by itself: install
+Kino with the steps below.
+
 <p align="center">
   <a href="https://aryanmoradi.com/work/jellyfin-telegram">
     <img src="https://aryanmoradi.com/video/jellyfin-telegram.gif" alt="A short video of how kino works" width="90%">
