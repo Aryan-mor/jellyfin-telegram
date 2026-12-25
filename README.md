@@ -23,12 +23,12 @@ Kino was formerly jellyfin-telegram. An old jellyfin-telegram install does not u
 Kino with the steps below.
 
 <p align="center">
-  <a href="https://aryanmoradi.com/work/jellyfin-telegram">
-    <img src="https://aryanmoradi.com/video/jellyfin-telegram.gif" alt="A short video of how kino works" width="90%">
+  <a href="https://aryanmoradi.com/work/kino">
+    <img src="https://aryanmoradi.com/video/kino.gif" alt="A short video of how kino works" width="90%">
   </a>
 </p>
 
-New here? [This page explains what kino is](https://aryanmoradi.com/work/jellyfin-telegram),
+New here? [This page explains what kino is](https://aryanmoradi.com/work/kino),
 with the full video. Feel free to contribute: see [Contributing](#contributing).
 
 <p align="center">
@@ -148,8 +148,8 @@ Posters, descriptions and episode names come from TMDB with a key that is built 
 free [TMDB key](https://www.themoviedb.org/settings/api) into `.env` as `TMDB_API_KEY` and restart.
 
 **Updates.** A release is published when someone runs `pnpm release:stable` or
-`pnpm release:nightly`. Stable versions are `1.0.N`. Nightly versions are `1.0.(N+1)-nightly.K`
-(a prerelease of the next stable, so they sort above `1.0.N`) and do not move the stable download. The app tells you about
+`pnpm release:nightly`. Stable versions are `X.Y.Z`. Nightly versions are `X.Y.(Z+1)-nightly.K`
+(a prerelease of the next stable, so they sort above `X.Y.Z`) and do not move the stable download. The app tells you about
 a newer build on the same channel and can install the service part itself. **Check now** on the
 *Connection* page looks right away. To update both the service and
 the app, run the same install command again: your settings and library are kept.
