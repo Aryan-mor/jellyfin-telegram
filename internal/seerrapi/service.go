@@ -26,6 +26,9 @@ var (
 // Users signs people in. *jfapi.Server does, so the accounts are those of the media server.
 type Users interface {
 	SignIn(r *http.Request, name, password string, d jfapi.Device) (jfapi.User, string, error)
+	StartCode(d jfapi.Device) (code, secret string, err error)
+	CodeApproved(secret string) (bool, error)
+	SignInWithCode(ctx context.Context, secret string) (jfapi.User, string, jfapi.Device, error)
 }
 
 // Library lists what is already there. *jfapi.Server does.

@@ -25,6 +25,9 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/status", handleStatus)
 	mux.HandleFunc("GET /api/v1/settings/public", handlePublicSettings)
 	mux.HandleFunc("POST /api/v1/auth/jellyfin", s.handleLogin)
+	mux.HandleFunc("POST /api/v1/auth/jellyfin/quickconnect/initiate", s.handleQuickStart)
+	mux.HandleFunc("GET /api/v1/auth/jellyfin/quickconnect/check", s.handleQuickCheck)
+	mux.HandleFunc("POST /api/v1/auth/jellyfin/quickconnect/authenticate", s.handleQuickLogin)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	user("GET /api/v1/auth/me", s.handleMe)
 

@@ -73,7 +73,7 @@ func (q *quickConnect) start(d Device) (quickRequest, error) {
 	q.expire()
 	// A device that asks again has thrown its earlier code away.
 	for secret, r := range q.bySecret {
-		if r.Device.ID == d.ID && r.UserID == "" {
+		if d.ID != "" && r.Device.ID == d.ID && r.UserID == "" {
 			delete(q.bySecret, secret)
 		}
 	}
@@ -158,6 +158,33 @@ func (s *Server) ApproveCode(ctx context.Context, code, userID string) (Device, 
 	return device, nil
 }
 
+// StartCode begins a Quick Connect for a device. The code is approved by somebody who is signed in,
+// and the secret then signs the device in.
+func (s *Server) StartCode(d Device) (code, secret string, err error) {
+	request, err := s.quick.start(d)
+	return request.Code, request.Secret, err
+}
+
+// CodeApproved tells whether somebody approved the code of this secret.
+func (s *Server) CodeApproved(secret string) (bool, error) {
+	request, err := s.quick.state(secret)
+	return request.UserID != "", err
+}
+
+// SignInWithCode gives an approved device its token. A secret works once.
+func (s *Server) SignInWithCode(ctx context.Context, secret string) (User, string, Device, error) {
+	request, err := s.quick.redeem(secret)
+	if err != nil {
+		return User{}, "", Device{}, err
+	}
+	user, err := s.store.User(ctx, request.UserID)
+	if err != nil {
+		return User{}, "", Device{}, err
+	}
+	token, err := s.signInDevice(ctx, user, request.Device)
+	return user, token, request.Device, err
+}
+
 // quickConnectDTO is Jellyfin's QuickConnectResult.
 type quickConnectDTO struct {
 	Authenticated bool   `json:"Authenticated"`
@@ -221,24 +248,13 @@ func (s *Server) handleQuickLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	request, err := s.quick.redeem(body.Secret)
-	if err != nil {
+	user, token, device, err := s.SignInWithCode(r.Context(), body.Secret)
+	switch {
+	case errors.Is(err, ErrNoCode), errors.Is(err, ErrNoUser):
 		http.Error(w, err.Error(), http.StatusUnauthorized)
-		return
-	}
-	user, err := s.store.User(r.Context(), request.UserID)
-	if errors.Is(err, ErrNoUser) {
-		http.Error(w, err.Error(), http.StatusUnauthorized)
-		return
-	}
-	if err != nil {
+	case err != nil:
 		s.fail(w, err)
-		return
+	default:
+		s.writeLogin(w, user, token, device)
 	}
-	token, err := s.signInDevice(r.Context(), user, request.Device)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	s.writeLogin(w, user, token, request.Device)
 }

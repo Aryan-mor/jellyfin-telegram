@@ -99,6 +99,7 @@ type rig struct {
 	tmdb     *stubTMDB
 	web      *httptest.Server
 	panel    *Panel
+	api      *jfapi.Server
 	files    int
 }
 
@@ -140,6 +141,7 @@ func newRig(t *testing.T, withTMDB bool) *rig {
 	api, err := jfapi.New(ctx, server)
 	must(err)
 	must(api.RefreshMetadata(ctx))
+	r.api = api
 	options.Users, options.Library = api, freshLibrary{accounts, server, log}
 	r.service, err = New(ctx, options)
 	must(err)
