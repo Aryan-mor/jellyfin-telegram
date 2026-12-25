@@ -28,6 +28,9 @@ const (
 	rightViewAll     = 16384
 )
 
+// seerrDevice names the sessions made here. It has no id, so signing in on one app ends no other.
+var seerrDevice = jfapi.Device{Name: "Requests", Client: "Seerr"}
+
 type userHandler func(w http.ResponseWriter, r *http.Request, me jfapi.User)
 
 // session finds who sent a request. A session is a token of the media server, so a token made there
@@ -81,13 +84,53 @@ func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeMessage(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	device := jfapi.Device{Name: "Requests", Client: "Seerr"}
-	user, token, err := s.o.Users.SignIn(r, cmp.Or(body.Username, body.Email), body.Password, device)
+	user, token, err := s.o.Users.SignIn(r, cmp.Or(body.Username, body.Email), body.Password, seerrDevice)
 	switch {
 	case errors.Is(err, jfapi.ErrLocked):
 		writeMessage(w, http.StatusTooManyRequests, err.Error())
 		return
 	case errors.Is(err, jfapi.ErrBadLogin):
+		writeMessage(w, http.StatusUnauthorized, err.Error())
+		return
+	case err != nil:
+		s.fail(w, err)
+		return
+	}
+	setSession(w, token, int(sessionAge.Seconds()))
+	s.handleMe(w, r, user)
+}
+
+// handleQuickStart begins Seerr's Quick Connect: the app approves the code on the media server with
+// the token it already has, so nobody types a password.
+func (s *Service) handleQuickStart(w http.ResponseWriter, _ *http.Request) {
+	code, secret, err := s.o.Users.StartCode(seerrDevice)
+	if err != nil {
+		writeMessage(w, http.StatusTooManyRequests, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"code": code, "secret": secret})
+}
+
+func (s *Service) handleQuickCheck(w http.ResponseWriter, r *http.Request) {
+	approved, err := s.o.Users.CodeApproved(r.URL.Query().Get("secret"))
+	if err != nil {
+		writeMessage(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"authenticated": approved})
+}
+
+func (s *Service) handleQuickLogin(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Secret string `json:"secret"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeMessage(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	user, token, _, err := s.o.Users.SignInWithCode(r.Context(), body.Secret)
+	switch {
+	case errors.Is(err, jfapi.ErrNoCode), errors.Is(err, jfapi.ErrNoUser):
 		writeMessage(w, http.StatusUnauthorized, err.Error())
 		return
 	case err != nil:
