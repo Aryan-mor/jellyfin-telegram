@@ -2,7 +2,9 @@ package blockstore
 
 import (
 	"bytes"
+	"os"
 	"testing"
+	"time"
 )
 
 func block(b byte, n int) []byte { return bytes.Repeat([]byte{b}, n) }
@@ -54,7 +56,7 @@ func TestEvictsLeastRecentlyUsed(t *testing.T) {
 
 func TestPinnedBlocksSurviveEvictionAndRestart(t *testing.T) {
 	dir := t.TempDir()
-	s, err := Open(dir, 15)
+	s, err := Open(dir, 25)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +67,7 @@ func TestPinnedBlocksSurviveEvictionAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	if s.Used() != 0 {
-		t.Errorf("pinned block counts toward the limit: used = %d", s.Used())
+		t.Errorf("pinned block counts as evictable: used = %d", s.Used())
 	}
 	for i := int64(1); i < 5; i++ {
 		if err := s.Put(7, i, block('x', 10)); err != nil {
@@ -76,7 +78,7 @@ func TestPinnedBlocksSurviveEvictionAndRestart(t *testing.T) {
 		t.Fatal("pinned block was evicted")
 	}
 
-	reopened, err := Open(dir, 15)
+	reopened, err := Open(dir, 25)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +86,7 @@ func TestPinnedBlocksSurviveEvictionAndRestart(t *testing.T) {
 	if !ok || !bytes.Equal(got, block('p', 10)) {
 		t.Fatal("pinned block lost across restart")
 	}
-	if reopened.Used() > 15 {
+	if reopened.Total() > 25 {
 		t.Errorf("limit not enforced after restart: used = %d", reopened.Used())
 	}
 	// Pinning again and pinning a missing block are both harmless.
@@ -138,5 +140,43 @@ func TestNegativeDocumentIDs(t *testing.T) {
 	}
 	if !reopened.Has(-55, 3) {
 		t.Fatal("negative document id not reloaded")
+	}
+}
+
+func TestPinsAreLimitedAndUnusedBlocksExpire(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range int64(maxPinnedPerFile + 5) {
+		if err := s.Put(1, i, block('a', 1)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Pin(1, i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s.Used() != 5 || s.Total() != maxPinnedPerFile+5 {
+		t.Fatalf("used = %d, total = %d", s.Used(), s.Total())
+	}
+	s.SetLimits(20, 0)
+	if s.Total() > 20 || s.Total()-s.Used() > 10 {
+		t.Fatalf("pins break the limit: used = %d, total = %d", s.Used(), s.Total())
+	}
+
+	old := time.Now().Add(-48 * time.Hour)
+	for _, e := range s.index {
+		if err := os.Chtimes(s.path(e.key, e.pinned), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err = Open(dir, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetLimits(1000, 24*time.Hour)
+	if s.Total() != 0 {
+		t.Fatalf("unused blocks were kept: %d bytes", s.Total())
 	}
 }

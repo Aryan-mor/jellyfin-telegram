@@ -20,6 +20,9 @@ import (
 	"github.com/Aryan-mor/kino/internal/lang"
 )
 
+// DefaultCacheExpireDays is how long an unused video block is kept.
+const DefaultCacheExpireDays = 14
+
 // Config is the full service configuration.
 type Config struct {
 	APIID     int
@@ -38,6 +41,8 @@ type Config struct {
 	LibraryDir string
 	DataDir    string
 	CacheBytes int64
+	// CacheExpire is how long an unused block is kept. Zero keeps it.
+	CacheExpire time.Duration
 
 	SyncInterval time.Duration
 
@@ -274,6 +279,11 @@ func Load(envPath string) (Config, error) {
 		fail("CACHE_MAX_GB must not be negative")
 	}
 	c.CacheBytes = int64(gb) << 30
+	days := getInt("CACHE_EXPIRE_DAYS", DefaultCacheExpireDays, fail)
+	if days < 0 {
+		fail("CACHE_EXPIRE_DAYS must not be negative")
+	}
+	c.CacheExpire = time.Duration(days) * 24 * time.Hour
 	sec := getInt("SYNC_INTERVAL_SECONDS", 60, fail)
 	if sec < 5 {
 		fail("SYNC_INTERVAL_SECONDS must be at least 5")

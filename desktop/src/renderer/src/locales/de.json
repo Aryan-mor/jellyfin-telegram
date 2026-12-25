@@ -761,5 +761,22 @@
   "{{size}} to free once uploaded": "{{size}} kostenlos nach dem Hochladen",
   "{{title}} is no longer searched. Files in the library stay.": "{{title}} wird nicht mehr gesucht. Dateien in der Bibliothek bleiben.",
   "≤ 480p": "≤ 480p",
-  "4K ≤": "4K ≤"
+  "4K ≤": "4K ≤",
+  "Cache": "Cache",
+  "Parts of videos kept on this computer, so they are not downloaded twice.": "Teile von Videos, die auf diesem Computer bleiben, damit sie nicht zweimal geladen werden.",
+  "Limits": "Grenzen",
+  "Largest size": "Maximale Größe",
+  "The oldest videos are deleted first.": "Die ältesten Videos werden zuerst gelöscht.",
+  "Delete when not watched for": "Löschen, wenn nicht angesehen seit",
+  "Never": "Nie",
+  "By type": "Nach Art",
+  "{{used}} of {{limit}} used": "{{used}} von {{limit}} belegt",
+  "everything": "alles",
+  "Delete all": "Alles löschen",
+  "Other": "Sonstiges",
+  "By title": "Nach Titel",
+  "Nothing is cached.": "Nichts im Cache.",
+  "Delete from the cache?": "Aus dem Cache löschen?",
+  "This deletes {{what}} ({{size}}) from the cache. The videos stay in Telegram and are downloaded again when you watch them.": "{{what}} ({{size}}) wird aus dem Cache gelöscht. Die Videos bleiben in Telegram und werden beim Ansehen erneut geladen.",
+  "Freed {{size}}": "{{size}} freigegeben"
 }

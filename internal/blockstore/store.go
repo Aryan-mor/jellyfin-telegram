@@ -1,7 +1,7 @@
 // Package blockstore keeps 1 MiB video blocks on disk.
 //
-// Pinned blocks are never evicted. They hold what a media probe reads, so later probes
-// need no Telegram call. Other blocks form a size-limited LRU.
+// Pinned blocks hold what a media probe reads, so later probes need no Telegram call. They
+// outlive other blocks, but both count against one size limit, and both expire when unused.
 package blockstore
 
 import (
@@ -11,9 +11,19 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
+)
+
+const (
+	// maxPinnedPerFile covers the 32 MB ffprobe reads and an index at the end of the file. A probe
+	// that runs while a film plays would otherwise pin the whole film.
+	maxPinnedPerFile = 40
+	// touchEvery limits how often a read is written back to disk as the time of last use.
+	touchEvery = time.Hour
 )
 
 type key struct {
@@ -25,7 +35,8 @@ type entry struct {
 	key    key
 	size   int64
 	pinned bool
-	elem   *list.Element // nil when pinned
+	used   time.Time
+	elem   *list.Element // in pins when pinned, otherwise in lru
 }
 
 // Store is safe for concurrent use. A single mutex also serialises file access, because
@@ -34,25 +45,39 @@ type Store struct {
 	mu       sync.Mutex
 	dir      string
 	maxBytes int64
-	used     int64
+	used     int64 // bytes of blocks that are not pinned
+	pinned   int64
 	index    map[key]*entry
 	lru      *list.List // front is most recently used
+	pins     *list.List // front is most recently used
+	docPins  map[int64]int
+	maxIdle  time.Duration // zero keeps unused blocks
+}
+
+// Usage is what one document holds in the cache.
+type Usage struct {
+	Doc      int64
+	Bytes    int64
+	LastUsed time.Time
 }
 
 // Open loads the existing blocks below dir.
 func Open(dir string, maxBytes int64) (*Store, error) {
-	s := &Store{dir: dir, maxBytes: maxBytes, index: map[key]*entry{}, lru: list.New()}
+	s := &Store{dir: dir, maxBytes: maxBytes, index: map[key]*entry{}, lru: list.New(), pins: list.New(), docPins: map[int64]int{}}
 	for _, kind := range []string{"pin", "lru"} {
 		if err := os.MkdirAll(filepath.Join(dir, kind), 0o700); err != nil {
 			return nil, err
 		}
 	}
-	if err := s.load("pin", true); err != nil {
-		return nil, err
+	var found []*entry
+	for _, kind := range []string{"pin", "lru"} {
+		entries, err := s.load(kind, kind == "pin")
+		if err != nil {
+			return nil, err
+		}
+		found = append(found, entries...)
 	}
-	if err := s.load("lru", false); err != nil {
-		return nil, err
-	}
+	s.restore(found)
 	s.evict()
 	return s, nil
 }
@@ -86,8 +111,10 @@ func (s *Store) Get(doc, block int64) ([]byte, bool) {
 		s.forget(e)
 		return nil, false
 	}
-	if e.elem != nil {
-		s.lru.MoveToFront(e.elem)
+	s.listOf(e).MoveToFront(e.elem)
+	if now := time.Now(); now.Sub(e.used) >= touchEvery {
+		e.used = now
+		_ = os.Chtimes(s.path(e.key, e.pinned), now, now)
 	}
 	return data, true
 }
@@ -121,7 +148,7 @@ func (s *Store) Put(doc, block int64, data []byte) error {
 		os.Remove(tmp.Name())
 		return err
 	}
-	e := &entry{key: k, size: int64(len(data))}
+	e := &entry{key: k, size: int64(len(data)), used: time.Now()}
 	e.elem = s.lru.PushFront(e)
 	s.index[k] = e
 	s.used += e.size
@@ -129,12 +156,13 @@ func (s *Store) Put(doc, block int64, data []byte) error {
 	return nil
 }
 
-// Pin protects a stored block from eviction. A missing block is ignored.
+// Pin keeps a stored block longer than others. A missing block is ignored, and so is one past
+// the limit of its document.
 func (s *Store) Pin(doc, block int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, ok := s.index[key{doc, block}]
-	if !ok || e.pinned {
+	if !ok || e.pinned || s.docPins[doc] >= maxPinnedPerFile {
 		return nil
 	}
 	final := s.path(e.key, true)
@@ -145,9 +173,10 @@ func (s *Store) Pin(doc, block int64) error {
 		return err
 	}
 	s.lru.Remove(e.elem)
-	e.elem = nil
-	e.pinned = true
 	s.used -= e.size
+	e.pinned = true
+	s.addPin(e)
+	s.evict()
 	return nil
 }
 
@@ -167,6 +196,40 @@ func (s *Store) RemoveDoc(doc int64) error {
 	)
 }
 
+// Clear deletes the blocks of the documents that match, and reports the bytes freed.
+func (s *Store) Clear(match func(doc int64) bool) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.dropWhere(func(e *entry) bool { return match(e.key.doc) })
+}
+
+// Sweep deletes blocks nobody has read for longer than the idle limit, and reports the bytes freed.
+func (s *Store) Sweep() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.maxIdle <= 0 {
+		return 0
+	}
+	cutoff := time.Now().Add(-s.maxIdle)
+	return s.dropWhere(func(e *entry) bool { return e.used.Before(cutoff) })
+}
+
+// SetLimits changes the size limit and how long an unused block is kept, and applies both at once.
+func (s *Store) SetLimits(maxBytes int64, maxIdle time.Duration) {
+	s.mu.Lock()
+	s.maxBytes, s.maxIdle = maxBytes, maxIdle
+	s.evict()
+	s.mu.Unlock()
+	s.Sweep()
+}
+
+// Limits returns what SetLimits last set.
+func (s *Store) Limits() (maxBytes int64, maxIdle time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.maxBytes, s.maxIdle
+}
+
 // Used returns the bytes held by evictable blocks.
 func (s *Store) Used() int64 {
 	s.mu.Lock()
@@ -174,24 +237,107 @@ func (s *Store) Used() int64 {
 	return s.used
 }
 
-func (s *Store) evict() {
-	for s.used > s.maxBytes {
-		back := s.lru.Back()
-		if back == nil {
-			return
+// Total returns every byte the cache holds.
+func (s *Store) Total() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.used + s.pinned
+}
+
+// Usage lists what each document holds.
+func (s *Store) Usage() []Usage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	docs := map[int64]*Usage{}
+	for k, e := range s.index {
+		u := docs[k.doc]
+		if u == nil {
+			u = &Usage{Doc: k.doc}
+			docs[k.doc] = u
 		}
-		e := back.Value.(*entry)
-		_ = os.Remove(s.path(e.key, false))
-		s.forget(e)
+		u.Bytes += e.size
+		if e.used.After(u.LastUsed) {
+			u.LastUsed = e.used
+		}
+	}
+	out := make([]Usage, 0, len(docs))
+	for _, u := range docs {
+		out = append(out, *u)
+	}
+	return out
+}
+
+// evict gives pinned blocks at most half of the limit, so playback always has room.
+func (s *Store) evict() {
+	for s.pinned > s.maxBytes/2 && s.pins.Len() > 0 {
+		s.drop(s.pins.Back().Value.(*entry))
+	}
+	for s.used+s.pinned > s.maxBytes && s.lru.Len() > 0 {
+		s.drop(s.lru.Back().Value.(*entry))
 	}
 }
 
+func (s *Store) dropWhere(match func(*entry) bool) (freed int64) {
+	for _, e := range s.index {
+		if match(e) {
+			freed += e.size
+			s.drop(e)
+		}
+	}
+	return freed
+}
+
+// drop deletes a block, and its folder once that is empty.
+func (s *Store) drop(e *entry) {
+	p := s.path(e.key, e.pinned)
+	_ = os.Remove(p)
+	_ = os.Remove(filepath.Dir(p)) // fails while other blocks are in it
+	s.forget(e)
+}
+
 func (s *Store) forget(e *entry) {
-	if e.elem != nil {
-		s.lru.Remove(e.elem)
+	s.listOf(e).Remove(e.elem)
+	if e.pinned {
+		s.pinned -= e.size
+		if s.docPins[e.key.doc]--; s.docPins[e.key.doc] <= 0 {
+			delete(s.docPins, e.key.doc)
+		}
+	} else {
 		s.used -= e.size
 	}
 	delete(s.index, e.key)
+}
+
+func (s *Store) listOf(e *entry) *list.List {
+	if e.pinned {
+		return s.pins
+	}
+	return s.lru
+}
+
+func (s *Store) addPin(e *entry) {
+	e.elem = s.pins.PushFront(e)
+	s.pinned += e.size
+	s.docPins[e.key.doc]++
+}
+
+// restore rebuilds both lists from disk, oldest first. Pins past the limit of their document,
+// left by an older version, are deleted.
+func (s *Store) restore(found []*entry) {
+	slices.SortFunc(found, func(a, b *entry) int { return a.used.Compare(b.used) })
+	for _, e := range found {
+		if _, dup := s.index[e.key]; dup || (e.pinned && s.docPins[e.key.doc] >= maxPinnedPerFile) {
+			_ = os.Remove(s.path(e.key, e.pinned))
+			continue
+		}
+		s.index[e.key] = e
+		if e.pinned {
+			s.addPin(e)
+			continue
+		}
+		e.elem = s.lru.PushFront(e)
+		s.used += e.size
+	}
 }
 
 func (s *Store) path(k key, pinned bool) string {
@@ -202,9 +348,9 @@ func (s *Store) path(k key, pinned bool) string {
 	return filepath.Join(s.dir, kind, strconv.FormatInt(k.doc, 10), strconv.FormatInt(k.block, 10))
 }
 
-func (s *Store) load(kind string, pinned bool) error {
+func (s *Store) load(kind string, pinned bool) (found []*entry, err error) {
 	root := filepath.Join(s.dir, kind)
-	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -231,15 +377,8 @@ func (s *Store) load(kind string, pinned bool) error {
 		if err != nil {
 			return err
 		}
-		e := &entry{key: key{doc, block}, size: info.Size(), pinned: pinned}
-		if _, dup := s.index[e.key]; dup {
-			return os.Remove(p)
-		}
-		if !pinned {
-			e.elem = s.lru.PushBack(e)
-			s.used += e.size
-		}
-		s.index[e.key] = e
+		found = append(found, &entry{key: key{doc, block}, size: info.Size(), pinned: pinned, used: info.ModTime()})
 		return nil
 	})
+	return found, err
 }

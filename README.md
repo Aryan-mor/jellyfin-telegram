@@ -615,6 +615,7 @@ Every setting is explained inside [.env.example](.env.example). The ones you wil
 | `KINO_AUTOSTART` | `false` stops Kino from adding itself to the Windows start (default `true`) |
 | `BOT_ALLOW` | Usernames or user ids that may send videos to the bots, besides the signed-in accounts |
 | `CACHE_MAX_GB` | Block cache limit (default 4) |
+| `CACHE_EXPIRE_DAYS` | Delete blocks unused for this many days (default 14, 0 keeps them) |
 | `SYNC_INTERVAL_SECONDS` | How often to look for new channel messages (default 60) |
 | `SUBTITLE_LANGUAGE` | Your language code: `en`, `de`, `fr`, `fa`, `ja`, ... Empty turns subtitles off |
 | `SUBTITLES_ONLINE` | Allow fetching from sub-plus.ir |

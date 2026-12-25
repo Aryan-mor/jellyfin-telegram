@@ -71,10 +71,32 @@ export const reads = {
     cache: { usedBytes: 18_400_000_000, limitBytes: 50_000_000_000 },
   }),
   "/panel/requests": () => ({ items: requests, counts: counts() }),
+  "/panel/cache": () => ({
+    used_bytes: 3_100_000_000,
+    limit_bytes: 4_294_967_296,
+    expire_days: 14,
+    titles: [
+      {
+        id: "movie:Heat (1995)",
+        kind: "movie",
+        name: "Heat (1995)",
+        bytes: 2_000_000_000,
+        last_used: 1_790_000_000,
+      },
+      {
+        id: "show:Dark",
+        kind: "show",
+        name: "Dark",
+        bytes: 1_100_000_000,
+        last_used: 1_795_000_000,
+      },
+    ],
+  }),
   "/panel/discover": discover,
 };
 
 export const changes = {
+  "/panel/cache/clear": () => ({ freed_bytes: 1_000_000_000 }),
   "/panel/requests": (wanted) => {
     const made = request(nextId, wanted, "searching", { createdAt: new Date().toISOString() });
     nextId += 1;

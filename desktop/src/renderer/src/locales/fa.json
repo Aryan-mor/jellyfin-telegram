@@ -761,5 +761,22 @@
   "{{size}} to free once uploaded": "{{size}} پس از آپلود رایگان",
   "{{title}} is no longer searched. Files in the library stay.": "{{title}} دیگر جستجو نمی‌شود. فایل‌های کتابخانه می‌مانند.",
   "≤ 480p": "≤ ۴۸۰p",
-  "4K ≤": "۴K ≤"
+  "4K ≤": "۴K ≤",
+  "Cache": "حافظهٔ کش",
+  "Parts of videos kept on this computer, so they are not downloaded twice.": "تکه‌هایی از ویدیوها که روی این کامپیوتر نگه داشته می‌شوند تا دوباره دانلود نشوند.",
+  "Limits": "محدودیت‌ها",
+  "Largest size": "بیشترین حجم",
+  "The oldest videos are deleted first.": "قدیمی‌ترین ویدیوها اول پاک می‌شوند.",
+  "Delete when not watched for": "پاک کن اگر دیده نشود به مدت",
+  "Never": "هیچ‌وقت",
+  "By type": "بر اساس نوع",
+  "{{used}} of {{limit}} used": "{{used}} از {{limit}} استفاده شده",
+  "everything": "همه‌چیز",
+  "Delete all": "پاک کردن همه",
+  "Other": "سایر",
+  "By title": "بر اساس عنوان",
+  "Nothing is cached.": "چیزی در کش نیست.",
+  "Delete from the cache?": "از کش پاک شود؟",
+  "This deletes {{what}} ({{size}}) from the cache. The videos stay in Telegram and are downloaded again when you watch them.": "{{what}} ({{size}}) از کش پاک می‌شود. ویدیوها در تلگرام می‌مانند و موقع تماشا دوباره دانلود می‌شوند.",
+  "Freed {{size}}": "{{size}} آزاد شد"
 }
