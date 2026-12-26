@@ -177,11 +177,8 @@ type Details struct {
 	Companies    []Named      `json:"production_companies"`
 	Networks     []Named      `json:"networks"`
 	Seasons      []SeasonInfo `json:"seasons"`
-	Credits      struct {
-		Cast []Person `json:"cast"`
-		Crew []Person `json:"crew"`
-	} `json:"credits"`
-	External struct {
+	Credits      Credits      `json:"credits"`
+	External     struct {
 		IMDb string `json:"imdb_id"`
 		TVDB int    `json:"tvdb_id"`
 	} `json:"external_ids"`

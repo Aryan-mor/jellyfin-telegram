@@ -53,7 +53,7 @@ type itemDTO struct {
 	IsFolder          bool              `json:"IsFolder"`
 	ParentID          string            `json:"ParentId,omitempty"`
 	Type              string            `json:"Type"`
-	People            []struct{}        `json:"People"`
+	People            []personDTO       `json:"People"`
 	Studios           []nameID          `json:"Studios"`
 	Tags              []string          `json:"Tags"`
 	UserData          userData          `json:"UserData"`
@@ -81,6 +81,13 @@ type itemDTO struct {
 type nameID struct {
 	Name string `json:"Name"`
 	ID   string `json:"Id"`
+}
+
+// personDTO is someone's part in a title. It names no picture, because nothing serves one yet.
+type personDTO struct {
+	nameID
+	Role string `json:"Role,omitempty"`
+	Type string `json:"Type"`
 }
 
 // userData is what one user did with an item. For a series or season it sums its episodes up.
@@ -130,7 +137,7 @@ type facts struct {
 	name, original, overview, tagline, date, status, imdb string
 	rating                                                float64
 	minutes, tmdb                                         int
-	genres                                                []string
+	genres, studios                                       []string
 	poster, backdrop, still                               string
 }
 
@@ -143,7 +150,7 @@ func (s *Server) facts(n *node) facts {
 		if t := r.Title; t != nil {
 			f.name, f.original, f.overview, f.tagline = firstOf(t.Name, n.Name), t.Original, t.Overview, t.Tagline
 			f.date, f.status, f.imdb, f.rating = t.Date, seriesStatus(t.Status), t.IMDb, t.Rating
-			f.minutes, f.genres, f.poster, f.backdrop = t.Minutes, t.Genres, t.Poster, t.Backdrop
+			f.minutes, f.genres, f.studios, f.poster, f.backdrop = t.Minutes, t.Genres, t.Studios, t.Poster, t.Backdrop
 		}
 	case kindSeason:
 		if t := r.Season; t != nil {
@@ -243,7 +250,7 @@ func (s *Server) item(n *node, plays map[string]PlayState) itemDTO {
 		PremiereDate: jsonDate(f.date), Overview: f.overview, Taglines: []string{}, Genres: []string{},
 		GenreItems: []nameID{}, CommunityRating: math.Round(f.rating*10) / 10, RunTimeTicks: s.runtimeTicks(n),
 		PlayAccess: "Full", ProductionYear: year, ProviderIDs: providerIDs(f), IsFolder: n.folder(), Type: n.Kind,
-		People: []struct{}{}, Studios: []nameID{}, Tags: []string{}, UserData: s.userDataOf(n, plays),
+		People: []personDTO{}, Studios: []nameID{}, Tags: []string{}, UserData: s.userDataOf(n, plays),
 		Status: f.status, CollectionType: collectionType(n), ImageTags: map[string]string{}, BackdropTags: []string{},
 		LocationType: "FileSystem", MediaType: mediaType(n), DisplayPrefsID: n.ID,
 	}
@@ -253,6 +260,9 @@ func (s *Server) item(n *node, plays map[string]PlayState) itemDTO {
 	for _, g := range f.genres {
 		d.Genres = append(d.Genres, g)
 		d.GenreItems = append(d.GenreItems, nameID{g, s.lib.id("genre:" + strings.ToLower(g))})
+	}
+	for _, studio := range f.studios {
+		d.Studios = append(d.Studios, nameID{studio, s.lib.id("studio:" + strings.ToLower(studio))})
 	}
 	if n.Parent != nil {
 		d.ParentID = n.Parent.ID
@@ -271,6 +281,17 @@ func (s *Server) item(n *node, plays map[string]PlayState) itemDTO {
 	s.placeInSeries(&d, n)
 	s.tagImages(&d, n)
 	return d
+}
+
+// people are the cast and crew of a film or series.
+func (s *Server) people(n *node) []personDTO {
+	out := []personDTO{}
+	if title := s.details.get(n).Title; title != nil {
+		for _, c := range title.People {
+			out = append(out, personDTO{nameID{c.Name, s.lib.id("person:" + itoa(c.ID))}, c.Role, c.Job})
+		}
+	}
+	return out
 }
 
 func (s *Server) sortName(n *node) string {

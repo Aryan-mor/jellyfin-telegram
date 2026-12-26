@@ -167,6 +167,50 @@ func TestTitlesAreLookedUpOnce(t *testing.T) {
 	}
 }
 
+func TestPeopleAndStudios(t *testing.T) {
+	r := newRig(t)
+	wantPeople := func(where string, people []personDTO) {
+		t.Helper()
+		if len(people) != 2 || people[0].Name != "Keanu Reeves" || people[0].Role != "Neo" || people[0].Type != "Actor" ||
+			people[1].Type != "Director" || people[0].ID == "" || people[0].ID == people[1].ID {
+			t.Errorf("people of the %s = %+v", where, people)
+		}
+	}
+	film := r.item(r.id(matrixHD))
+	wantPeople("film", film.People)
+	if len(film.Studios) != 1 || film.Studios[0].Name != "Tiger, Inc." || film.Studios[0].ID == "" {
+		t.Errorf("studios = %+v", film.Studios)
+	}
+	// Lists leave people out unless asked, and never say null.
+	const films = "/Items?Recursive=true&IncludeItemTypes=Movie"
+	wantPeople("list", r.list(films + "&Fields=People").Items[1].People)
+	if people := r.list(films).Items[1].People; people == nil || len(people) != 0 {
+		t.Errorf("a plain list has the people %+v", people)
+	}
+	if people := r.item(r.id(arrival)).People; people == nil || len(people) != 0 {
+		t.Errorf("a film without details has the people %+v", people)
+	}
+}
+
+func TestTitlesKeptByAnOlderVersionAreReadAgainOnce(t *testing.T) {
+	r := newRig(t)
+	details, film := r.server.details, r.node(matrixHD)
+	old := details.get(film)
+	old.Version = 0
+	if err := details.save(t.Context(), film.Key, old); err != nil {
+		t.Fatal(err)
+	}
+	before := r.tmdb.calls
+	for range 2 {
+		if err := r.server.RefreshMetadata(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := details.get(film); r.tmdb.calls != before+1 || got.Version != titleVersion || got.Title == nil {
+		t.Errorf("%d lookups left %+v", r.tmdb.calls-before, got)
+	}
+}
+
 func TestTitleIDsAndFavorites(t *testing.T) {
 	r := newRig(t)
 	if id, imdb := r.server.TitleIDs(t.Context(), r.node(matrixHD).Files[0].File); id != 603 || imdb != "tt0133093" {

@@ -82,6 +82,10 @@ func (f *fakeTMDB) Title(_ context.Context, id int, _ bool) (tmdb.Title, error) 
 		return tmdb.Title{
 			ID: 603, IMDb: "tt0133093", Name: "The Matrix", Overview: "Neo wakes up.", Date: "1999-03-31", Rating: 8.22,
 			Genres: []string{"Action", "Science Fiction"}, Minutes: 136, Poster: "/poster.jpg", Backdrop: "/back.jpg",
+			Studios: []string{"Tiger, Inc."}, People: []tmdb.Credit{
+				{ID: 6384, Name: "Keanu Reeves", Job: tmdb.JobActor, Role: "Neo"},
+				{ID: 9340, Name: "Lana Wachowski", Job: tmdb.JobDirector, Role: "Director"},
+			},
 		}, nil
 	case 500:
 		return tmdb.Title{
