@@ -573,14 +573,14 @@ func renderTrack(t mkTrack, ext string, hits []blockHit) ([]byte, error) {
 			head += "\n"
 		}
 		b.WriteString(head)
-		for _, h := range hits {
-			if h.text == "" {
+		for i, h := range hits {
+			// A block holds "ReadOrder,Layer,Style,...". The times are only in the container.
+			_, event, _ := strings.Cut(h.text, ",")
+			layer, rest, ok := strings.Cut(event, ",")
+			if !ok {
 				continue
 			}
-			b.WriteString(h.text)
-			if !strings.HasSuffix(h.text, "\n") {
-				b.WriteByte('\n')
-			}
+			fmt.Fprintf(&b, "Dialogue: %s,%s,%s,%s\n", layer, assClock(h.start), assClock(cueEnd(hits, i)), rest)
 		}
 		return []byte(b.String()), nil
 	}
@@ -590,18 +590,26 @@ func renderTrack(t mkTrack, ext string, hits []blockHit) ([]byte, error) {
 		if strings.TrimSpace(h.text) == "" {
 			continue
 		}
-		end := h.start + h.dur
-		if !h.has || h.dur <= 0 {
-			if i+1 < len(hits) && hits[i+1].start > h.start {
-				end = hits[i+1].start
-			} else {
-				end = h.start + 5000
-			}
-		}
 		n++
-		fmt.Fprintf(&b, "%d\n%s --> %s\n%s\n\n", n, srtClock(h.start), srtClock(end), h.text)
+		fmt.Fprintf(&b, "%d\n%s --> %s\n%s\n\n", n, srtClock(h.start), srtClock(cueEnd(hits, i)), h.text)
 	}
 	return []byte(b.String()), nil
+}
+
+// cueEnd is when a line goes away. Without a length in the file it stays until the next one.
+func cueEnd(hits []blockHit, i int) int64 {
+	h := hits[i]
+	if h.has && h.dur > 0 {
+		return h.start + h.dur
+	}
+	if i+1 < len(hits) && hits[i+1].start > h.start {
+		return hits[i+1].start
+	}
+	return h.start + 5000
+}
+
+func assClock(ms int64) string {
+	return fmt.Sprintf("%d:%02d:%02d.%02d", ms/3_600_000, ms/60_000%60, ms/1000%60, ms%1000/10)
 }
 
 func srtClock(ms int64) string {
