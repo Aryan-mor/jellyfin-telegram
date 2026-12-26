@@ -188,7 +188,14 @@ func (s *Service) userDTO(ctx context.Context, u jfapi.User, requests []Request)
 	if err != nil {
 		return userDTO{}, err
 	}
-	rights := rightRequest | rightAutoApprove | rightViewAll
+	required, err := s.store.approvalRequired(ctx)
+	if err != nil {
+		return userDTO{}, err
+	}
+	rights := rightRequest | rightViewAll
+	if !required {
+		rights |= rightAutoApprove
+	}
 	if u.Admin {
 		rights = rightAdmin
 	}

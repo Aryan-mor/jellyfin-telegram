@@ -21,6 +21,7 @@ type requestStatus int
 const (
 	requestPending   requestStatus = 1
 	requestApproved  requestStatus = 2
+	requestDeclined  requestStatus = 3
 	requestFailed    requestStatus = 4
 	requestCompleted requestStatus = 5
 )
@@ -33,6 +34,8 @@ func (s Status) request() requestStatus {
 		return requestFailed
 	case Available:
 		return requestCompleted
+	case Declined:
+		return requestDeclined
 	default:
 		return requestPending
 	}
@@ -108,7 +111,7 @@ func (s *Service) handleCreate(w http.ResponseWriter, r *http.Request, me jfapi.
 		return
 	}
 	saved, err := s.Create(r.Context(), NewRequest{
-		Type: body.MediaType, TMDB: body.MediaID, Seasons: body.Seasons.numbers, AllSeasons: body.Seasons.all, UserID: me.ID,
+		Type: body.MediaType, TMDB: body.MediaID, Seasons: body.Seasons.numbers, AllSeasons: body.Seasons.all, UserID: me.ID, Admin: me.Admin,
 	})
 	if err != nil {
 		s.fail(w, err)
@@ -122,11 +125,10 @@ func (s *Service) handleCreate(w http.ResponseWriter, r *http.Request, me jfapi.
 	writeJSON(w, http.StatusCreated, known.request(&saved))
 }
 
-// filters are the lists an app can ask for. An unknown name lists everything, and a state Kino does
-// not have, such as declined, lists nothing.
+// filters are the lists an app can ask for. An unknown name lists everything.
 var filters = map[string][]Status{
-	"pending": {Pending}, "approved": {Searching}, "processing": {Searching}, "available": {Available},
-	"completed": {Available}, "failed": {Failed}, "unavailable": {Pending, Searching, Failed}, "declined": {}, "deleted": {},
+	"pending": {Pending, Waiting}, "approved": {Searching}, "processing": {Searching}, "available": {Available},
+	"completed": {Available}, "failed": {Failed}, "unavailable": {Pending, Searching, Failed}, "declined": {Declined}, "deleted": {},
 }
 
 func (s *Service) handleRequests(w http.ResponseWriter, r *http.Request, _ jfapi.User) {
@@ -181,6 +183,8 @@ type Counts struct {
 	Searching int `json:"searching"`
 	Available int `json:"available"`
 	Failed    int `json:"failed"`
+	Waiting   int `json:"waiting"`
+	Declined  int `json:"declined"`
 }
 
 func countOf(requests []Request) Counts {
@@ -200,6 +204,10 @@ func countOf(requests []Request) Counts {
 			c.Available++
 		case Failed:
 			c.Failed++
+		case Waiting:
+			c.Waiting++
+		case Declined:
+			c.Declined++
 		}
 	}
 	return c
@@ -213,9 +221,29 @@ func (s *Service) handleCount(w http.ResponseWriter, r *http.Request, _ jfapi.Us
 	}
 	c := countOf(requests)
 	writeJSON(w, http.StatusOK, map[string]int{
-		"total": c.Total, "movie": c.Movie, "tv": c.TV, "pending": c.Pending, "approved": c.Searching, "declined": 0,
+		"total": c.Total, "movie": c.Movie, "tv": c.TV, "pending": c.Pending + c.Waiting, "approved": c.Searching, "declined": c.Declined,
 		"processing": c.Searching, "available": c.Available,
 	})
+}
+
+func (s *Service) handleDecide(approve bool) userHandler {
+	return func(w http.ResponseWriter, r *http.Request, me jfapi.User) {
+		if !me.Admin {
+			writeMessage(w, http.StatusForbidden, "only an administrator may approve or decline")
+			return
+		}
+		saved, err := s.Decide(r.Context(), int64(intOf(r.PathValue("id"), 0)), approve)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		known, err := s.known(r.Context())
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, known.request(&saved))
+	}
 }
 
 func (s *Service) handleDelete(w http.ResponseWriter, r *http.Request, me jfapi.User) {

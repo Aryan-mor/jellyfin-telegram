@@ -70,7 +70,7 @@ Seerr, Node.js or Jellyfin process runs.
 | Sign-in | The users and lockout of phase 1. The session cookie is a `jfapi` token, so signing out ends it |
 | Discover, search, details | `internal/tmdb`, marked with what the catalog already has |
 | Requests | Rows in `DATA_DIR/kino.db`, one per title. Another season joins the row that is there |
-| States | Pending, searching, available, failed |
+| States | Pending, searching, available, failed. Waiting and declined with approval on |
 | Fulfil | `cmd/kino/requests.go` hands a new request to `internal/tgsearch` at once. What it finds enters like any other post |
 | Available | Decided by the library alone, whichever way the file got there |
 | Desktop API | `/panel/kino-info`, `/panel/requests` and `/panel/discover` |
@@ -96,7 +96,7 @@ Seerr, Node.js or Jellyfin process runs.
 ### Left to do
 
 - [ ] Try Fladder and Streamyfin against a real library. So far only the tests have called the API.
-- [ ] Approval. Today every request is searched without one.
+- [x] Approval, off by default. When on, requests of people who are not administrators wait for one.
 - [ ] Fill a long series faster. One search pass copies at most three files.
 - [ ] Import the open requests and watchlists of an external Seerr, then remove `internal/seerr`, its
       download and the `/seerr/` proxy.

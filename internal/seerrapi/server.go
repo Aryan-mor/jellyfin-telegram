@@ -45,6 +45,8 @@ func (s *Service) Handler() http.Handler {
 	user("GET /api/v1/request", s.handleRequests)
 	user("GET /api/v1/request/count", s.handleCount)
 	user("DELETE /api/v1/request/{id}", s.handleDelete)
+	user("POST /api/v1/request/{id}/approve", s.handleDecide(true))
+	user("POST /api/v1/request/{id}/decline", s.handleDecide(false))
 
 	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, _ *http.Request) {
 		writeMessage(w, http.StatusNotFound, "Kino does not have this part of the Seerr API")
