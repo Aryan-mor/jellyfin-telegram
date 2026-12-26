@@ -19,6 +19,8 @@ const (
 	foundTTL = 30 * 24 * time.Hour
 	// missingTTL is how soon a title or an episode TMDB did not have is looked up again.
 	missingTTL = 24 * time.Hour
+	// titleVersion goes up when tmdb.Title gains a field, so titles kept without it are read again.
+	titleVersion = 1
 )
 
 // Metadata looks titles up. *tmdb.Client does.
@@ -33,6 +35,7 @@ type Metadata interface {
 type record struct {
 	ID      int          `json:"id"`
 	Asked   int          `json:"asked,omitempty"`
+	Version int          `json:"version,omitempty"`
 	Title   *tmdb.Title  `json:"title,omitempty"`
 	Season  *tmdb.Season `json:"season,omitempty"`
 	fetched time.Time
@@ -105,7 +108,7 @@ func (d *details) asks(n *node) int {
 func (d *details) stale(n *node) bool {
 	r := d.get(n)
 	age := time.Since(r.fetched)
-	if age > foundTTL || r.Asked != d.asks(n) {
+	if age > foundTTL || r.Asked != d.asks(n) || (r.Title != nil && r.Version != titleVersion) {
 		return true
 	}
 	missing := r.ID == 0
@@ -147,7 +150,7 @@ func (d *details) ensure(ctx context.Context, n *node) error {
 		if err != nil && !errors.Is(err, tmdb.ErrNotFound) {
 			return nil, err
 		}
-		r.Asked = asked
+		r.Asked, r.Version = asked, titleVersion
 		return nil, d.save(ctx, n.Key, r)
 	})
 	return err

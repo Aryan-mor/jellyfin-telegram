@@ -67,6 +67,12 @@ type Title struct {
 	Backdrop string   `json:"backdrop,omitempty"`
 	// Seasons says how long each season of a series is.
 	Seasons []SeasonSize `json:"seasons,omitempty"`
+	// People are the leading actors, the directors and the writers.
+	People []Credit `json:"people,omitempty"`
+	// Studios are the companies that made a film, or the networks of a series.
+	Studios []string `json:"studios,omitempty"`
+	// Collection is nil for a series, and for a film that is not part of one.
+	Collection *Collection `json:"collection,omitempty"`
 }
 
 // SeasonSize is how many episodes a season has.
@@ -218,8 +224,12 @@ func (c *Client) Title(ctx context.Context, id int, series bool) (Title, error) 
 			Number   int `json:"season_number"`
 			Episodes int `json:"episode_count"`
 		} `json:"seasons"`
+		Credits    Credits     `json:"credits"`
+		Companies  []Named     `json:"production_companies"`
+		Networks   []Named     `json:"networks"`
+		Collection *Collection `json:"belongs_to_collection"`
 	}
-	q := url.Values{"append_to_response": {"external_ids"}}
+	q := url.Values{"append_to_response": {"external_ids,credits"}}
 	if err := c.get(ctx, fmt.Sprintf("/%s/%d", kind(series), id), q, &res); err != nil {
 		return Title{}, err
 	}
@@ -227,6 +237,14 @@ func (c *Client) Title(ctx context.Context, id int, series bool) (Title, error) 
 		ID: res.ID, IMDb: res.External.IMDb, Name: res.Title + res.Name, Original: res.OriginalTitle + res.OriginalName,
 		Overview: res.Overview, Tagline: res.Tagline, Date: res.ReleaseDate + res.FirstAirDate, Rating: res.Rating,
 		Minutes: res.Runtime, Status: res.Status, Poster: res.Poster, Backdrop: res.Backdrop,
+		People: res.Credits.leading(), Collection: res.Collection,
+	}
+	studios := res.Companies
+	if series {
+		studios = res.Networks
+	}
+	for _, s := range studios {
+		t.Studios = append(t.Studios, s.Name)
 	}
 	for _, g := range res.Genres {
 		t.Genres = append(t.Genres, g.Name)

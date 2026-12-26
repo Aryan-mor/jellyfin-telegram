@@ -37,13 +37,19 @@ func (s *Server) writePage(w http.ResponseWriter, r *http.Request, nodes []*node
 	writeJSON(w, queryResult[itemDTO]{Items: items, TotalRecordCount: len(nodes), StartIndex: start})
 }
 
-// listed draws nodes for the viewer, with their files when the request asks for them.
+// listed draws nodes for the viewer, with their people and files when the request asks for them.
 func (s *Server) listed(r *http.Request, nodes []*node) ([]itemDTO, error) {
 	items, err := s.items(r.Context(), viewer(r), nodes)
 	if err != nil {
 		return nil, err
 	}
-	if fields := queryOf(r).set("fields"); fields["mediasources"] || fields["mediastreams"] {
+	fields := queryOf(r).set("fields")
+	if fields["people"] {
+		for i, n := range nodes {
+			items[i].People = s.people(n)
+		}
+	}
+	if fields["mediasources"] || fields["mediastreams"] {
 		err = s.addSources(r, items, nodes)
 	}
 	return items, err
@@ -313,6 +319,7 @@ func (s *Server) handleItem(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	items[0].People = s.people(n)
 	if !n.folder() && n.Kind != kindPhoto {
 		sources, err := s.sources(r.Context(), n, true, sessionOf(r).Token)
 		if err != nil {
