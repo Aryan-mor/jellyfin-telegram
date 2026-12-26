@@ -99,6 +99,8 @@ episodes from the library paths the indexer chose. Two files of one film become 
   before it opens any database, and waits while the channel cannot be read, so that an empty server never
   backs itself up over a good copy. A restored catalog forgets what was measured, because that stayed on the
   old disk.
+- **No `.strm` files** are written without an external Jellyfin. Their paths stay the names in the catalog, and
+  the catalog tells whether a folder is still in use.
 
 The rest of this file about `.strm` files, probing and Jellyfin's caches is about an external Jellyfin.
 
@@ -291,6 +293,9 @@ each file is handled once, in the background, and the result is kept in the chan
 4. One ffmpeg pass over the file, when the index lists only the video. It is sent with the
    `X-Jftg-Background` header. The gateway limits that request to `SUBTITLE_EXTRACT_MB_PER_SEC` and
    holds it for 20 s after somebody watches something.
+
+Without an external Jellyfin there is no source 2, the tracks come from the measurements of the file, and
+only text tracks are taken. An archive that lacks a track wanted here is made again.
 
 The newest post is handled first, after files a person sent by hand. Sources 1 to 3 and source 4 have
 a loop each, and so does the hourly check of the cache. A whole read of a 2 GiB file took 45 minutes,

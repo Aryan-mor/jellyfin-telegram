@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Aryan-mor/kino/internal/autofilter"
+	"github.com/Aryan-mor/kino/internal/tmdb"
 )
 
 // Keys under which the trending source remembers its day.
@@ -261,11 +262,8 @@ type details struct {
 // the runtime check off and keeps those filter parts from being positive.
 func (t *Trending) details(ctx context.Context, id int, movie bool) details {
 	var res struct {
-		Runtime             int      `json:"runtime"`
-		OriginCountry       []string `json:"origin_country"`
-		ProductionCountries []struct {
-			Code string `json:"iso_3166_1"`
-		} `json:"production_countries"`
+		tmdb.Origin
+		Runtime  int `json:"runtime"`
 		Networks []struct {
 			ID int `json:"id"`
 		} `json:"networks"`
@@ -284,22 +282,7 @@ func (t *Trending) details(ctx context.Context, id int, movie bool) details {
 	if err := t.get(ctx, path, q, &res); err != nil {
 		return details{}
 	}
-	d := details{runtime: res.Runtime}
-	seen := map[string]bool{}
-	add := func(code string) {
-		code = strings.ToUpper(strings.TrimSpace(code))
-		if code == "" || seen[code] {
-			return
-		}
-		seen[code] = true
-		d.countries = append(d.countries, code)
-	}
-	for _, c := range res.OriginCountry {
-		add(c)
-	}
-	for _, c := range res.ProductionCountries {
-		add(c.Code)
-	}
+	d := details{runtime: res.Runtime, countries: res.Codes()}
 	var ids []int
 	if movie {
 		for _, region := range res.Providers.Results {

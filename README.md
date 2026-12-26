@@ -612,7 +612,7 @@ Every setting is explained inside [.env.example](.env.example). The ones you wil
 | `TMDB_API_KEY` | Your own TMDB v3 key or v4 read token, for posters, descriptions and trending. Empty uses the built-in key |
 | `JELLYFIN_MANAGED` | `true` runs a private Jellyfin instead of the built-in media server |
 | `JELLYFIN_URL`, `JELLYFIN_API_KEY` | Use a Jellyfin you already run |
-| `LIBRARY_DIR`, `DATA_DIR` | Where `.strm` files and the database, sessions, cache, Jellyfin and Seerr live. The setup sets both from the one folder you pick. Changing them later does not move existing files |
+| `LIBRARY_DIR`, `DATA_DIR` | Where photos, `.strm` files for an external Jellyfin, and the database, sessions, cache, Jellyfin and Seerr live. The setup sets both from the one folder you pick. Changing them later does not move existing files |
 | `KINO_AUTOSTART` | `false` stops Kino from adding itself to the Windows start (default `true`) |
 | `BOT_ALLOW` | Usernames or user ids that may send videos to the bots, besides the signed-in accounts |
 | `CACHE_MAX_GB` | Block cache limit (default 4) |
@@ -670,16 +670,16 @@ until it restarts.
 
 ### Embedded subtitles
 
-Apps play embedded subtitles from the file itself. The rest of this part is about an external Jellyfin.
+Apps play embedded subtitles from the file itself. Many also ask for one as a separate file, and
+that would take a read of the whole video. To avoid it, the service does the work once per file:
 
-Many clients, including Jellyfin Web, request an embedded subtitle as a
-separate file, and Jellyfin would read the whole video to extract it. To avoid that, the service
-does the work once per file:
-
-1. It extracts every track in the background, one file at a time, at `SUBTITLE_EXTRACT_MB_PER_SEC`.
+1. It extracts the tracks in the background, one file at a time, at `SUBTITLE_EXTRACT_MB_PER_SEC`.
    It pauses while anything plays.
 2. It posts the result to the channel as `jftg-subs-<message>-<document>.zip`, in reply to the video.
-3. It places the tracks in Jellyfin's subtitle cache.
+3. The built-in media server offers the tracks beside the video. An external Jellyfin gets them in
+   its subtitle cache.
+
+Without an external Jellyfin only text tracks are kept, not picture ones such as PGS.
 
 If Jellyfin's cache or `DATA_DIR` is lost, the tracks come back from the channel without reading
 any video. **Do not delete these archive messages**, or the file is read again. Deleting a video

@@ -93,13 +93,15 @@ type Indexer struct {
 	// OnLibraryChange runs after a title leaves the catalog or library. Nil does nothing.
 	OnLibraryChange func(ctx context.Context)
 
-	// seerrKeep reports titles that a Seerr request or watchlist entry protects from the country filter.
-	seerrKeep func(ctx context.Context, tmdb int, episode bool) (bool, error)
+	// requested reports titles somebody asked for, which the country filter spares.
+	requested func(ctx context.Context, tmdb int, episode bool) (bool, error)
 
 	// countries names the countries of a TMDB film or series. countryEnv is the settings file
 	// the auto-add filter is read from. Together they keep an excluded country out of the library.
 	countries  func(ctx context.Context, tmdb int, episode bool) ([]string, error)
 	countryEnv string
+	// KeepListed applies the country filter to new files only. Titles that are in the library stay.
+	KeepListed bool
 
 	// settings is the settings file. The index quality list is read from it on every pass.
 	settings string
@@ -109,15 +111,15 @@ type Indexer struct {
 func (x *Indexer) SetSettings(envPath string) { x.settings = envPath }
 
 // SetCountryFilter keeps titles whose country the auto-add filter excludes out of the library.
-// lookup asks Seerr. envPath is the settings file, read again on every pass.
+// lookup names the countries of a title. envPath is the settings file, read again on every pass.
 func (x *Indexer) SetCountryFilter(lookup func(ctx context.Context, tmdb int, episode bool) ([]string, error), envPath string) {
 	x.countries = lookup
 	x.countryEnv = envPath
 }
 
-// SetSeerrKeep spares Seerr requests and watchlist entries from the country filter.
-func (x *Indexer) SetSeerrKeep(keep func(ctx context.Context, tmdb int, episode bool) (bool, error)) {
-	x.seerrKeep = keep
+// SetRequested spares the titles somebody asked for from the country filter.
+func (x *Indexer) SetRequested(requested func(ctx context.Context, tmdb int, episode bool) (bool, error)) {
+	x.requested = requested
 }
 
 // Signed is the shared-library mode.
@@ -739,19 +741,19 @@ func (x *Indexer) Identify(ctx context.Context) ([]media.File, error) {
 	return changed, nil
 }
 
-func (x *Indexer) seerrProtected(ctx context.Context, tmdb int, episode bool) (bool, error) {
-	if x.seerrKeep == nil || tmdb <= 0 {
+func (x *Indexer) isRequested(ctx context.Context, tmdb int, episode bool) (bool, error) {
+	if x.requested == nil || tmdb <= 0 {
 		return false, nil
 	}
-	return x.seerrKeep(ctx, tmdb, episode)
+	return x.requested(ctx, tmdb, episode)
 }
 
-// wrongCountry reports that a new file belongs to an excluded country and nobody asked for it in
-// Seerr. A lookup that fails lets the file in.
+// wrongCountry reports that a new file belongs to an excluded country and nobody asked for it.
+// A lookup that fails lets the file in.
 func (x *Indexer) wrongCountry(ctx context.Context, f media.File, tmdb int, episode bool) bool {
-	keep, err := x.seerrProtected(ctx, tmdb, episode)
+	keep, err := x.isRequested(ctx, tmdb, episode)
 	if err != nil {
-		x.log.Warn("cannot read Seerr keep list", "message", f.MessageID, "tmdb", tmdb, "err", err)
+		x.log.Warn("cannot read who asked for a title", "message", f.MessageID, "tmdb", tmdb, "err", err)
 		return false
 	}
 	if keep {
@@ -895,7 +897,7 @@ func (x *Indexer) markPixels(ctx context.Context, rewind bool) error {
 
 // dropExcluded removes titles already in the catalog whose country is now excluded.
 func (x *Indexer) dropExcluded(ctx context.Context) error {
-	if x.personal || x.countries == nil || x.countryEnv == "" {
+	if x.personal || x.KeepListed || x.countries == nil || x.countryEnv == "" {
 		return nil
 	}
 	if autofilter.Load(x.countryEnv).Countries.Empty() {
@@ -920,8 +922,8 @@ func (x *Indexer) dropExcluded(ctx context.Context) error {
 			key = "e"
 		}
 		key += strconv.Itoa(p.TMDBID)
-		if keep, err := x.seerrProtected(ctx, p.TMDBID, p.Episode); err != nil {
-			x.log.Warn("cannot read Seerr keep list", "message", f.MessageID, "tmdb", p.TMDBID, "err", err)
+		if keep, err := x.isRequested(ctx, p.TMDBID, p.Episode); err != nil {
+			x.log.Warn("cannot read who asked for a title", "message", f.MessageID, "tmdb", p.TMDBID, "err", err)
 		} else if keep {
 			continue
 		}

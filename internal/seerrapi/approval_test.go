@@ -39,8 +39,18 @@ func TestOtherUsersWaitForApproval(t *testing.T) {
 		s.do(code, http.MethodPost, fmt.Sprintf("/api/v1/request/%d/%s", made.ID, verb), "", nil)
 	}
 	decide(guest, http.StatusForbidden, "approve")
+	wantWants := func(want bool, tmdb int, series bool) {
+		t.Helper()
+		if got, err := r.service.Wants(t.Context(), tmdb, series); err != nil || got != want {
+			t.Errorf("Wants(%d, %v) = %v, %v", tmdb, series, got, err)
+		}
+	}
+	wantWants(true, inception, false)
+	wantWants(false, inception, true)
+	wantWants(false, matrix, false)
 
 	decide(admin, http.StatusOK, "decline")
+	wantWants(false, inception, false)
 	var list requestPage
 	guest.get("/api/v1/request?filter=declined", &list)
 	if len(list.Results) != 1 || list.Results[0].Status != requestDeclined {
