@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -385,7 +386,7 @@ func TestTrendingQueriesOncePerDay(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Unreleased, undated, adult, and excluded-genre titles are out; the cap keeps two.
-	if len(qs) != 2 || qs[0] != (Query{TMDB: 1, Movie: true, Runtime: 101}) || qs[1].TMDB != 5 || qs[1].Movie {
+	if len(qs) != 2 || !reflect.DeepEqual(qs[0], Query{TMDB: 1, Movie: true, Runtime: 101}) || qs[1].TMDB != 5 || qs[1].Movie {
 		t.Fatalf("%+v", qs)
 	}
 	// A restart on the same day reuses the stored list and does not fetch.

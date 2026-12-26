@@ -3,11 +3,10 @@ package tgsearch
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/Aryan-mor/kino/internal/catalog"
 )
 
 // schedRec is one title's search history. Times are unix seconds.
@@ -105,8 +104,12 @@ func (s *Service) forgetSearch(ctx context.Context, q Query) {
 	if rec := s.loadSched(ctx, q); rec.Last != 0 {
 		s.writeSched(ctx, q, schedRec{Digital: rec.Digital, Released: rec.Released})
 	}
-	if state, _ := s.seenState(ctx, q.Text()); state == catalog.SeenDone {
-		s.markSeen(ctx, q.Text(), "")
+	if q.Movie || len(q.Asked) == 0 {
+		s.forgetTag(ctx, q.Text())
+		return
+	}
+	for _, season := range q.Asked {
+		s.forgetTag(ctx, fmt.Sprintf("%s_%d", q.Text(), season))
 	}
 }
 
@@ -129,6 +132,10 @@ func (s *Service) loadSched(ctx context.Context, q Query) schedRec {
 			rec.First, rec.Last, rec.Tries = old, old, 1
 			changed = true
 		}
+	}
+	// An episode that came out since starts the short cadence again.
+	if !q.Movie && rec.First != 0 && !q.Release.IsZero() && q.Release.UTC().Unix() > rec.Released {
+		rec.First, rec.Last, rec.Tries = s.now().UTC().Unix(), 0, 0
 	}
 	if !q.Release.IsZero() && rec.Released != q.Release.UTC().Unix() {
 		rec.Released = q.Release.UTC().Unix()

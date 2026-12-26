@@ -21,6 +21,8 @@ type Title struct {
 // SeasonCount is how much of a season is in the library. Total is zero when TMDB was not asked.
 type SeasonCount struct {
 	Number, Have, Total int
+	// Episodes are the numbers of the episodes that are there.
+	Episodes []int
 }
 
 // Titles lists the films and series of the library. A series also lists the seasons it lacks, when
@@ -51,7 +53,11 @@ func (s *Server) seasonCounts(series *node) []SeasonCount {
 	at := map[int]int{}
 	for _, season := range series.Children {
 		at[season.Season] = len(out)
-		out = append(out, SeasonCount{Number: season.Season, Have: len(season.Children)})
+		count := SeasonCount{Number: season.Season, Have: len(season.Children)}
+		for _, episode := range season.Children {
+			count.Episodes = append(count.Episodes, episode.Number)
+		}
+		out = append(out, count)
 	}
 	known := s.details.get(series).Title
 	if known == nil {

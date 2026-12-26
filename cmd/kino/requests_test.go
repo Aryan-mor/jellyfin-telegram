@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -139,5 +140,17 @@ func TestARequestIsSearchedWithItsDetails(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Errorf("TMDB was asked %d times", calls)
+	}
+}
+
+func TestASeriesIsSearchedForWhatItLacks(t *testing.T) {
+	q := queryOf(seerrapi.Request{Type: seerrapi.TV, TMDB: 5, Progress: seerrapi.Progress{
+		Wanted: []int{2}, Asked: []int{1, 2}, Had: map[seerrapi.Episode]bool{{Season: 2, Number: 1}: true},
+	}})
+	want := tgsearch.Query{
+		TMDB: 5, Request: true, Seasons: []int{2}, Asked: []int{1, 2}, Had: map[tgsearch.Episode]bool{{Season: 2, Number: 1}: true},
+	}
+	if !reflect.DeepEqual(q, want) {
+		t.Errorf("query = %+v", q)
 	}
 }

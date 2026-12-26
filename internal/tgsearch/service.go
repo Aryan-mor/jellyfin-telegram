@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,6 +38,27 @@ type Query struct {
 	// Request is a Seerr request. Those run before anything else, and a new one is searched
 	// at once. Direct-channel lookup for a request does not wait between channels.
 	Request bool
+	// Seasons are the seasons of a series to look for. None means every one.
+	Seasons []int
+	// Had are episodes that are or were in the library. They are not copied.
+	Had map[Episode]bool `json:"-"`
+	// Asked are the seasons a person just asked for. What was copied of them before is copied again
+	// when it left the channel. None means every one. Only a query sent to Hurry uses it.
+	Asked []int
+}
+
+// Episode is one episode of a series.
+type Episode struct{ Season, Number int }
+
+// wants reports that a file with this hashtag is to be copied.
+func (q Query) wants(tag string) bool {
+	m := reTV.FindStringSubmatch(tag)
+	if q.Movie || m == nil {
+		return true
+	}
+	season, _ := strconv.Atoi(m[2])
+	number, _ := strconv.Atoi(m[3])
+	return (len(q.Seasons) == 0 || slices.Contains(q.Seasons, season)) && !q.Had[Episode{season, number}]
 }
 
 // Text is the hashtag Telegram is asked for.
@@ -71,6 +93,7 @@ type Store interface {
 	SetTrustDenied(ctx context.Context, kind, id string, denied bool) error
 	SeenTag(ctx context.Context, tag string) (string, int, error)
 	MarkSeenTag(ctx context.Context, tag, state string) error
+	ForgetTag(ctx context.Context, tag string) error
 	DiscoveredCount(ctx context.Context) (int, error)
 	StateValue(ctx context.Context, key string) (string, error)
 	SetStateValue(ctx context.Context, key, value string) error
@@ -272,6 +295,20 @@ func (s *Service) markSeen(ctx context.Context, key, state string) {
 	s.tries[key]++
 	if s.Store != nil {
 		s.warn("store search state", s.Store.MarkSeenTag(ctx, key, state))
+	}
+}
+
+// forgetTag drops the state of a hashtag and of every longer one below it: the language versions of
+// an episode, or the episodes of a season.
+func (s *Service) forgetTag(ctx context.Context, tag string) {
+	for key := range s.seen {
+		if key == tag || strings.HasPrefix(key, tag+"_") {
+			delete(s.seen, key)
+			delete(s.tries, key)
+		}
+	}
+	if s.Store != nil {
+		s.warn("forget search state", s.Store.ForgetTag(ctx, tag))
 	}
 }
 
@@ -859,7 +896,7 @@ func chooseWith(q Query, hits []tguser.SearchHit, skip map[string]bool, library 
 			continue
 		}
 		exact := tagOf(q, hit.Caption)
-		if exact == "" || skip[exact] {
+		if exact == "" || skip[exact] || !q.wants(exact) {
 			continue
 		}
 		if !found || better(hit, best, score) {

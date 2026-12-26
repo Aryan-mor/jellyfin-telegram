@@ -694,9 +694,16 @@ Kino has its own request queue, with nothing to install. In Fladder or Streamyfi
 Kino as the Seerr address too and sign in with your Kino user. Requests from there and from the app are
 searched on Telegram. It needs a signed-in Telegram account.
 
+Kino follows a requested series. It asks TMDB once a day what is new, and searches for every episode of the
+requested seasons that aired and is not in the library. In the app you pick the seasons, and with **Also
+future seasons** the ones that come out later are added too. A series requested as a whole in a player gets
+its future seasons as well. An episode that was in the library and is gone is not downloaded on its own, because
+you may have removed it on purpose. **Get again** on the Requests page, or requesting the season again, brings
+it back. Requests from before this version keep their seasons, and you turn on future seasons for each.
+
 To decide what is searched, turn on **Approve requests of other users** on the Requests page of the app.
 Requests of people who are not administrators then wait until you approve or decline them, there or in a
-player that manages Seerr requests.
+player that manages Seerr requests. New seasons of such a request wait too.
 
 ### Seerr
 

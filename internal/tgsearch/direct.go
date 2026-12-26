@@ -150,7 +150,7 @@ func (s *Service) takeFile(ctx context.Context, q Query, hits []tguser.SearchHit
 		}
 		tag := q.Text()
 		if !q.Movie {
-			if tag = episodeTag(q, hit); tag == "" {
+			if tag = episodeTag(q, hit); tag == "" || !q.wants(tag) {
 				continue
 			}
 		}

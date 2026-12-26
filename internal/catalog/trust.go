@@ -149,6 +149,13 @@ func (c *Catalog) MarkSeenTag(ctx context.Context, tag, state string) error {
 	return err
 }
 
+// ForgetTag drops what is known about a tag and about every longer tag below it, such as the
+// language versions of an episode or the episodes of a season.
+func (c *Catalog) ForgetTag(ctx context.Context, tag string) error {
+	_, err := c.db.ExecContext(ctx, `DELETE FROM tgsearchseen WHERE tag=? OR substr(tag, 1, length(?)+1)=?||'_'`, tag, tag, tag)
+	return err
+}
+
 // DiscoveredCount is how many source channels the search promoted.
 func (c *Catalog) DiscoveredCount(ctx context.Context) (int, error) {
 	var n int

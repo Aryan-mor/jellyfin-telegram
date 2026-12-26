@@ -88,6 +88,11 @@ type NewRequest struct {
 	PosterPath string
 	Seasons    []int
 	AllSeasons bool
+	// Future says whether the seasons that come out later are added. Nil means so for a series that
+	// is requested as a whole, and leaves a request that covers these seasons as it is.
+	Future *bool
+	// Again also gets removed episodes of a request that is still searched.
+	Again bool
 	// UserID is who asks. An administrator never waits for approval.
 	UserID string
 	Admin  bool
@@ -119,36 +124,116 @@ func (s *Service) Create(ctx context.Context, n NewRequest) (Request, error) {
 		}
 		s.o.Log.Warn("a request is kept without its title", "tmdb", want.TMDB, "err", err)
 	}
-	titles, err := s.shelf(ctx)
-	if err != nil {
-		return Request{}, err
-	}
-	have := titles[want.key()]
+	how := asking{again: n.Again, whole: n.Type == TV && n.AllSeasons, future: n.Future}
 	required, err := s.store.approvalRequired(ctx)
 	if err != nil {
 		return Request{}, err
 	}
-	saved, fresh, err := s.store.save(ctx, want, required && !n.Admin, func(seasons []Season) bool { return holds(have, seasons) })
+	how.approve = required && !n.Admin
+	have, err := s.standing(ctx, want.key())
+	if err != nil {
+		return Request{}, err
+	}
+	asked := numbersOf(want.Seasons)
+	how.again = how.again || slices.ContainsFunc(have.request.Removed, func(e Episode) bool {
+		return len(asked) == 0 || slices.Contains(asked, e.Season)
+	})
+	saved, fresh, err := s.store.save(ctx, want, how, func(seasons []Season) bool {
+		return have.follow.complete(have.title, seasons, s.today())
+	})
 	if err != nil {
 		return Request{}, fmt.Errorf("keep the request: %w", err)
 	}
 	if fresh {
+		saved.Asked = asked
 		s.start(ctx, saved)
 	}
 	return saved, nil
 }
 
-// start looks for a title. The search goes on after the answer is sent.
-func (s *Service) start(ctx context.Context, r Request) {
-	if s.fulfil != nil {
-		go s.fulfil(context.WithoutCancel(ctx), r)
+// standing is what there is of a title: its files, its request and what is known about the series.
+type standing struct {
+	title   *jfapi.Title
+	request Request
+	follow  *follow
+}
+
+func (s *Service) standing(ctx context.Context, key mediaKey) (standing, error) {
+	requests, err := s.Requests(ctx)
+	if err != nil {
+		return standing{}, err
 	}
+	titles, err := s.shelf(ctx)
+	if err != nil {
+		return standing{}, err
+	}
+	out := standing{title: titles[key]}
+	i := slices.IndexFunc(requests, func(r Request) bool { return r.key() == key })
+	if i < 0 {
+		return out, nil
+	}
+	follows, err := s.store.follows(ctx)
+	if err != nil {
+		return standing{}, err
+	}
+	out.request, out.follow = requests[i], follows[requests[i].ID]
+	return out, nil
+}
+
+// start looks for a title. The search goes on after the answer is sent. A series is first compared
+// with TMDB, so nothing is searched that did not air yet.
+func (s *Service) start(ctx context.Context, r Request) {
+	if s.fulfil == nil {
+		return
+	}
+	go func(ctx context.Context) {
+		now, err := s.compared(ctx, r)
+		if err != nil {
+			s.o.Log.Warn("a request is searched without its episodes", "tmdb", r.TMDB, "err", err)
+			now = r
+		}
+		if now.searched() {
+			now.Asked = r.Asked
+			s.fulfil(ctx, now)
+		}
+	}(context.WithoutCancel(ctx))
+}
+
+// compared reads a request again after a look at TMDB.
+func (s *Service) compared(ctx context.Context, r Request) (Request, error) {
+	have, err := s.standing(ctx, r.key())
+	if err != nil {
+		return Request{}, err
+	}
+	if err := s.check(ctx, have.request, have.follow); err != nil {
+		return Request{}, err
+	}
+	have, err = s.standing(ctx, r.key())
+	return have.request, err
+}
+
+// Again looks for everything a request lacks, removed files too.
+func (s *Service) Again(ctx context.Context, id int64, userID string) (Request, error) {
+	requests, err := s.Requests(ctx)
+	if err != nil {
+		return Request{}, err
+	}
+	i := slices.IndexFunc(requests, func(r Request) bool { return r.ID == id })
+	if i < 0 {
+		return Request{}, ErrNotFound
+	}
+	r := requests[i]
+	return s.Create(ctx, NewRequest{
+		Type: r.Type, TMDB: r.TMDB, Seasons: numbersOf(r.Seasons), AllSeasons: len(r.Seasons) == 0,
+		Future: &r.Future, Again: true, UserID: userID, Admin: true,
+	})
 }
 
 // Decide approves or declines a request that waits for an administrator.
 func (s *Service) Decide(ctx context.Context, id int64, approve bool) (Request, error) {
-	r, changed, err := s.store.decide(ctx, id, approve)
-	if err == nil && changed && r.Status == Pending {
+	r, asked, changed, err := s.store.decide(ctx, id, approve)
+	if err == nil && approve && changed && r.Status == Pending {
+		r.Asked = asked
 		s.start(ctx, r)
 	}
 	return r, err
@@ -183,23 +268,43 @@ func (s *Service) lookUp(ctx context.Context, r *Request) error {
 	return nil
 }
 
-// Requests lists every request, newest first.
+// Requests lists every request, newest first, compared with the library.
 func (s *Service) Requests(ctx context.Context) ([]Request, error) {
-	if err := s.sync(ctx); err != nil {
+	requests, err := s.store.list(ctx)
+	if err != nil {
 		return nil, err
 	}
-	return s.store.list(ctx)
+	titles, err := s.shelf(ctx)
+	if err != nil {
+		return nil, err
+	}
+	follows, err := s.store.follows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range requests {
+		r := &requests[i]
+		if err := s.settle(ctx, r, titles[r.key()], follows[r.ID]); err != nil {
+			return nil, err
+		}
+	}
+	return requests, nil
 }
 
-// Open lists the requests to search for, those that are not in the library yet, oldest first.
+// Open lists the requests to search for, those that lack something that came out, oldest first.
 func (s *Service) Open(ctx context.Context) ([]Request, error) {
 	all, err := s.Requests(ctx)
 	if err != nil {
 		return nil, err
 	}
-	open := slices.DeleteFunc(all, func(r Request) bool { return r.Status == Available || r.Approval != "" })
+	open := slices.DeleteFunc(all, func(r Request) bool { return !r.searched() })
 	slices.Reverse(open)
 	return open, nil
+}
+
+// searched reports that the search has something to do for a request.
+func (r Request) searched() bool {
+	return r.ID != 0 && r.Status != Available && r.Approval == "" && !r.unaired
 }
 
 // SetStatus records how far the search for a title is. A title that is in the library stays available.
@@ -207,7 +312,8 @@ func (s *Service) SetStatus(ctx context.Context, kind MediaType, id int, status 
 	return s.store.setStatus(ctx, mediaKey{kind, id}, status, message)
 }
 
-// Refresh names the requests TMDB could not name before, and marks those that reached the library.
+// Refresh names the requests TMDB could not name before, marks those that reached the library, and
+// looks once a day for what is new about the requested series.
 func (s *Service) Refresh(ctx context.Context) error {
 	open, err := s.Open(ctx)
 	if err != nil || s.o.Titles == nil {
@@ -226,26 +332,5 @@ func (s *Service) Refresh(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
-}
-
-// sync marks the requests whose files are in the library now, however they got there.
-func (s *Service) sync(ctx context.Context) error {
-	requests, err := s.store.list(ctx)
-	if err != nil {
-		return err
-	}
-	titles, err := s.shelf(ctx)
-	if err != nil {
-		return err
-	}
-	for _, r := range requests {
-		if r.Status == Available || !holds(titles[r.key()], r.Seasons) {
-			continue
-		}
-		if err := s.store.setStatus(ctx, r.key(), Available, ""); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.checkDue(ctx)
 }

@@ -15,14 +15,19 @@ import { create } from "@/lib/service";
 import { useDiscover, useRefreshRequests, type Search } from "./queries";
 import { RequestStatusBadge } from "./request-status";
 import type { Discovered } from "./schema";
+import { SeasonDialog } from "./season-dialog";
 import { kindAndYear, Poster, TmdbActions } from "./title";
 
 const TYPES = ["all", "movie", "tv"] as const;
 
 const isType = (value: string): value is Search["type"] => TYPES.some((type) => type === value);
 
-/** A title that failed or was declined can be asked for again, and a show that lacks episodes can be completed. */
-const canRequest = ({ inLibrary, partial, requestStatus }: Discovered) =>
+/**
+ * A title that failed or was declined can be asked for again, a show that lacks episodes can be
+ * completed, and a requested show can get another season.
+ */
+const canRequest = ({ inLibrary, partial, requestStatus, newSeason }: Discovered) =>
+  newSeason ||
   requestStatus === "failed" ||
   requestStatus === "declined" ||
   (requestStatus === undefined && (!inLibrary || partial));
@@ -65,6 +70,18 @@ const RequestButton = ({ item }: { item: Discovered }) => {
   );
 };
 
+const RequestShowButton = ({ item }: { item: Discovered }) => (
+  <SeasonDialog
+    show={item}
+    trigger={
+      <Button size="sm" aria-label={t("Request {{title}}", { title: item.title })}>
+        <Plus />
+        {item.newSeason ? t("Request new season") : t("Request")}
+      </Button>
+    }
+  />
+);
+
 const Result = ({ item }: { item: Discovered }) => (
   <li className="flex gap-3 rounded-lg border bg-background p-3">
     <Poster mediaType={item.mediaType} posterPath={item.posterPath} className="w-16 self-start" />
@@ -79,7 +96,12 @@ const Result = ({ item }: { item: Discovered }) => (
       <p className="line-clamp-2 text-xs text-muted-foreground">{item.overview}</p>
       <div className="mt-auto flex flex-wrap items-center gap-2 pt-1 pb-0.5">
         <Availability {...item} />
-        {canRequest(item) && <RequestButton item={item} />}
+        {canRequest(item) &&
+          (item.mediaType === "tv" ? (
+            <RequestShowButton item={item} />
+          ) : (
+            <RequestButton item={item} />
+          ))}
       </div>
     </div>
   </li>
