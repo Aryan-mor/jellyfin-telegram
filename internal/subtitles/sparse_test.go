@@ -290,3 +290,19 @@ func concat(parts ...[]byte) []byte {
 	}
 	return out
 }
+
+func TestStyledSubtitlesGetTheirTimesFromTheContainer(t *testing.T) {
+	head := "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
+	got, err := renderTrack(mkTrack{private: []byte(head)}, "ass", []blockHit{
+		{start: 3_723_450, text: "1,0,Default,,0,0,0,,Bye, then"},
+		{start: 1500, dur: 1000, has: true, text: "0,2,Default,,0,0,0,,Hello"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := head + "\nDialogue: 2,0:00:01.50,0:00:02.50,Default,,0,0,0,,Hello\n" +
+		"Dialogue: 0,1:02:03.45,1:02:08.45,Default,,0,0,0,,Bye, then\n"
+	if string(got) != want {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
