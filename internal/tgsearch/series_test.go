@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -173,5 +174,170 @@ func TestAFailingPostDoesNotBlockItsEpisode(t *testing.T) {
 	s.pass(context.Background())
 	if fmt.Sprint(tg.got) != "[1]" {
 		t.Fatalf("copied %v", tg.got)
+	}
+}
+
+func TestOnlyWantedEpisodesAreCopied(t *testing.T) {
+	file := func(id int, name, caption string) tguser.SearchHit {
+		return tguser.SearchHit{ChannelID: 42, MessageID: id, Name: name, Caption: caption, Video: true, Size: 30}
+	}
+	tg := &seriesTG{chainTG: chainTG{
+		fakeTG: fakeTG{hits: []tguser.SearchHit{file(11, "", "#tm_tv_1396_1_5_en"), file(12, "", "#tm_tv_1396_3_3")}},
+		channel: []tguser.SearchHit{
+			file(1, "Breaking.Bad.2008.S01E01.mkv", ""), file(2, "Breaking.Bad.2008.S03E01.mkv", ""), file(3, "Breaking.Bad.2008.S03E02.mkv", ""),
+			// The hashtag decides, also when the name says something else.
+			file(4, "Breaking.Bad.2008.S03E04.mkv", "Breaking Bad 2008 #tm_tv_1396_1_4"),
+		},
+	}}
+	now := time.Now()
+	s := seriesService(tg, &now)
+	q := show()
+	q.Seasons, q.Had = []int{3}, map[Episode]bool{{3, 1}: true}
+	s.Want = listWant{q}
+	for range 3 {
+		s.pass(context.Background())
+		now = now.Add(7 * time.Hour)
+	}
+	if fmt.Sprint(tg.got) != "[3 12]" {
+		t.Fatalf("copied %v", tg.got)
+	}
+}
+
+func TestAskingAgainCopiesWhatLeftTheChannel(t *testing.T) {
+	ctx := context.Background()
+	store, err := catalog.Open(filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for name, kept := range map[string]Store{"in memory": nil, "stored": store} {
+		tg := &seriesTG{chainTG: chainTG{channel: episodes(1)}}
+		now := time.Now()
+		s := seriesService(tg, &now)
+		s.Store = kept
+		s.pass(ctx)
+		s.markSeen(ctx, "#tm_tv_1396_1_1_en", catalog.SeenDone)
+		s.markSeen(ctx, "#tm_tv_1396_10_1", catalog.SeenDone)
+		now = now.Add(intakeTime + time.Minute)
+		s.pass(ctx)
+		if len(tg.got) != 1 {
+			t.Fatalf("%s: copied %v without being asked", name, tg.got)
+		}
+		q := show()
+		q.Asked = []int{1}
+		s.forgetSearch(ctx, q)
+		s.pass(ctx)
+		if len(tg.got) != 2 {
+			t.Fatalf("%s: copied %v after being asked", name, tg.got)
+		}
+		if state, _ := s.seenState(ctx, "#tm_tv_1396_1_1_en"); state != "" {
+			t.Fatalf("%s: the language version is still %q", name, state)
+		}
+		if state, _ := s.seenState(ctx, "#tm_tv_1396_10_1"); state != catalog.SeenDone {
+			t.Fatalf("%s: season 10 was forgotten with season 1", name)
+		}
+	}
+}
+
+func TestACopyThatLeftTheChannelIsMissing(t *testing.T) {
+	for name, c := range map[string]struct {
+		ready bool
+		want  Outcome
+	}{"still there": {true, Have}, "removed": {false, Missing}} {
+		tg := &seriesTG{chainTG: chainTG{channel: episodes(1)}}
+		tg.ready = map[string]bool{"#tm_tv_1396_1_1": c.ready}
+		now := time.Now()
+		s := seriesService(tg, &now)
+		q := show()
+		q.Had = map[Episode]bool{}
+		s.Want = listWant{q}
+		s.markSeen(context.Background(), "#tm_tv_1396_1_1", catalog.SeenDone)
+		now = now.Add(intakeTime)
+		var last Outcome
+		s.Report = func(_ context.Context, _ Query, o Outcome) { last = o }
+		s.pass(context.Background())
+		if last != c.want || len(tg.got) != 0 {
+			t.Errorf("%s: outcome %v, copied %v", name, last, tg.got)
+		}
+	}
+}
+
+func TestACopyOnItsWayIsNotCopiedTwice(t *testing.T) {
+	ctx := context.Background()
+	store, err := catalog.Open(filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for name, kept := range map[string]Store{"in memory": nil, "stored": store} {
+		tg := &seriesTG{chainTG: chainTG{channel: episodes(1)}}
+		tg.ready = map[string]bool{"#tm_tv_1396_1_1": false}
+		now := time.Now()
+		s := seriesService(tg, &now)
+		s.Store = kept
+		q := show()
+		q.Had, q.Asked = map[Episode]bool{}, []int{1}
+		s.Want = listWant{q}
+		var last Outcome
+		s.Report = func(_ context.Context, _ Query, o Outcome) { last = o }
+		s.pass(ctx)
+		now = now.Add(15 * time.Minute)
+		s.pass(ctx)
+		if last != Have {
+			t.Errorf("%s: a copy that is not in the channel yet is reported as %v", name, last)
+		}
+		s.forgetSearch(ctx, q)
+		s.pass(ctx)
+		if len(tg.got) != 1 {
+			t.Errorf("%s: asking again copied %v", name, tg.got)
+		}
+		// It was in the library and somebody removed it, so it is not on its way.
+		q.Back = []Episode{{1, 1}}
+		s.forgetSearch(ctx, q)
+		s.pass(ctx)
+		if len(tg.got) != 2 {
+			t.Errorf("%s: a removed file did not come back: %v", name, tg.got)
+		}
+	}
+}
+
+func TestTheDayASeriesStartedDoesNotRestartItsSchedule(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+	s := seriesService(&seriesTG{}, &now)
+	newest, started := show(), show()
+	newest.Release, started.Release = now.AddDate(0, 0, -1), now.AddDate(-5, 0, 0)
+	s.noteSearched(ctx, newest, Missing)
+	for range 2 {
+		if !s.coolingDown(ctx, started) || !s.coolingDown(ctx, newest) {
+			t.Fatal("the series is due again though nothing came out")
+		}
+	}
+	s.noteSearched(ctx, started, Missing)
+	if !s.coolingDown(ctx, newest) {
+		t.Fatal("a search by the first day restarted the schedule")
+	}
+}
+
+func TestANewEpisodeIsSearchedSoon(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s := seriesService(&seriesTG{}, &now)
+	q := show()
+	q.Release = now.AddDate(0, 0, -30)
+	s.noteSearched(ctx, q, Missing)
+	now = now.AddDate(0, 0, 20)
+	s.noteSearched(ctx, q, Missing)
+	now = now.AddDate(0, 0, 1)
+	if !s.coolingDown(ctx, q) {
+		t.Fatal("an old series is due the next day")
+	}
+	q.Release = now
+	if s.coolingDown(ctx, q) {
+		t.Fatal("a new episode waits for the slow schedule")
+	}
+	s.noteSearched(ctx, q, Missing)
+	if !s.coolingDown(ctx, q) {
+		t.Fatal("the same episode is due again at once")
 	}
 }

@@ -13,6 +13,8 @@ export const REQUEST_STATUSES = [
 const status = z.enum(REQUEST_STATUSES);
 const mediaType = z.enum(["movie", "tv"]);
 
+const episodeSchema = z.object({ season: z.number(), episode: z.number() });
+
 const requestSchema = z.object({
   id: z.number(),
   mediaType,
@@ -25,6 +27,15 @@ const requestSchema = z.object({
   statusMessage: text,
   requestedBy: text,
   createdAt: z.string(),
+  /** Seasons that come out later are added. */
+  future: flag,
+  /** Episodes that came out and are searched. */
+  missing: list(episodeSchema),
+  /** Episodes that were in the library. They are only searched when somebody asks again. */
+  removed: list(episodeSchema),
+  /** Files of this request are not in the library any more. */
+  gone: flag,
+  newSeasons: list(z.number()),
 });
 
 export const requestsSchema = z.object({
@@ -43,6 +54,8 @@ const discoveredSchema = z.object({
   /** A show that lacks episodes. */
   partial: flag,
   requestStatus: status.optional(),
+  /** TMDB has a season the request does not include. */
+  newSeason: flag,
 });
 
 export const discoverSchema = z.object({
@@ -51,6 +64,24 @@ export const discoverSchema = z.object({
   pages: number,
 });
 
+const seasonSchema = z.object({
+  number: z.number(),
+  episodes: number,
+  /** Episodes in the library. */
+  have: number,
+  requested: flag,
+});
+
+/** What can be requested of a show. `requested` tells whether there is a request for it. */
+export const seasonsSchema = z.object({
+  items: list(seasonSchema),
+  requested: flag,
+  future: flag,
+});
+
+export type Season = z.infer<typeof seasonSchema>;
+export type Seasons = z.infer<typeof seasonsSchema>;
+export type Episode = z.infer<typeof episodeSchema>;
 export type RequestStatus = z.infer<typeof status>;
 export type MediaType = z.infer<typeof mediaType>;
 export type MediaRequest = z.infer<typeof requestSchema>;

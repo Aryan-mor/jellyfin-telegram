@@ -52,6 +52,8 @@ type stubTMDB struct {
 	mu    sync.Mutex
 	down  bool
 	asked []string
+	// pages answer in place of those below, by path.
+	pages map[string]string
 }
 
 func (s *stubTMDB) setDown(down bool) {
@@ -70,6 +72,7 @@ func (s *stubTMDB) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	down := s.down
 	s.asked = append(s.asked, r.URL.String())
+	extra, extraOK := s.pages[r.URL.Path]
 	s.mu.Unlock()
 	routes := map[string]string{
 		"/discover/movie":   listJSON(matrixJSON, inceptionJSON),
@@ -80,6 +83,9 @@ func (s *stubTMDB) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"/tv/500/season/1": `{"name":"Season One","episodes":[{"episode_number":1,"name":"Pilot","still_path":"/still.jpg"}]}`,
 	}
 	body, ok := routes[r.URL.Path]
+	if extraOK {
+		body, ok = extra, true
+	}
 	switch {
 	case down:
 		http.Error(w, "down", http.StatusInternalServerError)

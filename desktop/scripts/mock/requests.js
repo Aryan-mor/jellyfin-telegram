@@ -21,6 +21,10 @@ const request = (id, { mediaType, tmdbId, title, year }, status, extra = {}) => 
   seasons: mediaType === "tv" ? [1, 2] : [],
   status,
   requestedBy: "admin",
+  future: false,
+  missing: [],
+  removed: [],
+  newSeasons: [],
   createdAt: new Date(Date.now() - id * 86_400_000).toISOString(),
   ...extra,
 });
@@ -30,7 +34,11 @@ let approvalRequired = false;
 let requests = [
   request(5, titles[4], "waiting", { requestedBy: "guest" }),
   request(1, titles[1], "searching"),
-  request(2, titles[3], "pending"),
+  request(2, titles[3], "available", {
+    gone: true,
+    removed: [{ season: 1, episode: 4 }],
+    newSeasons: [3],
+  }),
   request(3, titles[0], "available"),
   request(4, titles[2], "failed", { statusMessage: "Nothing was found on Telegram." }),
 ];
@@ -56,6 +64,9 @@ const discover = (params) => {
     .map((title) => ({
       ...title,
       requestStatus: requests.find(({ tmdbId }) => tmdbId === title.tmdbId)?.status,
+      newSeason: requests.some(
+        ({ tmdbId, newSeasons }) => tmdbId === title.tmdbId && newSeasons.length > 0,
+      ),
     }));
   return { items, page: 1, pages: 1 };
 };
@@ -98,6 +109,24 @@ export const reads = {
   "/panel/discover": discover,
 };
 
+/** Answers a path such as "/panel/shows/4/seasons". */
+export const seasonsFor = (pathname) => {
+  const [, id] = /^\/panel\/shows\/(\d+)\/seasons$/.exec(pathname) ?? [];
+  if (!id) {
+    return undefined;
+  }
+  return () => {
+    const made = requests.find(({ tmdbId }) => tmdbId === Number(id));
+    const items = [1, 2, 3].map((number) => ({
+      number,
+      episodes: 8,
+      have: made?.seasons.includes(number) ? 8 : 0,
+      requested: made?.seasons.includes(number) ?? false,
+    }));
+    return { items, requested: made !== undefined, future: made?.future ?? false };
+  };
+};
+
 export const changes = {
   "/panel/requests/approval": ({ required }) => {
     approvalRequired = required;
@@ -105,7 +134,13 @@ export const changes = {
   },
   "/panel/cache/clear": () => ({ freed_bytes: 1_000_000_000 }),
   "/panel/requests": (wanted) => {
-    const made = request(nextId, wanted, "searching", { createdAt: new Date().toISOString() });
+    const old = requests.find(({ tmdbId }) => tmdbId === wanted.tmdbId);
+    const picked = Array.isArray(wanted.seasons) ? wanted.seasons : [];
+    const made = request(nextId, wanted, "searching", {
+      createdAt: new Date().toISOString(),
+      seasons: [...new Set([...(old?.seasons ?? []), ...picked])].toSorted(),
+      future: wanted.future ?? false,
+    });
     nextId += 1;
     requests = [made, ...requests.filter(({ tmdbId }) => tmdbId !== wanted.tmdbId)];
     setTimeout(() => {
@@ -115,15 +150,20 @@ export const changes = {
   },
 };
 
-/** Answers a path such as "/panel/requests/3/approve". */
+/** Answers a path such as "/panel/requests/3/approve", "/panel/requests/3/again" or "…/future". */
 export const decisionFor = (pathname) => {
-  const [, id, verb] = /^\/panel\/requests\/(\d+)\/(approve|decline)$/.exec(pathname) ?? [];
+  const [, id, verb] =
+    /^\/panel\/requests\/(\d+)\/(approve|decline|again|future)$/.exec(pathname) ?? [];
   if (!verb) {
     return undefined;
   }
-  return () => {
+  return ({ future }) => {
     const made = requests.find((item) => item.id === Number(id));
-    if (made) {
+    if (made && verb === "future") {
+      made.future = future;
+    } else if (made && verb === "again") {
+      Object.assign(made, { status: "searching", gone: false, missing: made.removed, removed: [] });
+    } else if (made) {
       made.status = verb === "approve" ? "searching" : "declined";
     }
     return { ok: true };
