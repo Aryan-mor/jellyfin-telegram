@@ -150,12 +150,24 @@ func (s *Service) takeFile(ctx context.Context, q Query, hits []tguser.SearchHit
 		}
 		tag := q.Text()
 		if !q.Movie {
-			if tag = episodeTag(q, hit); tag == "" {
+			if tag = episodeTag(q, hit); tag == "" || !q.wants(tag) {
 				continue
 			}
 		}
 		st, _ := s.seenState(ctx, tag)
 		held := st == catalog.SeenDone
+		if held && q.Had != nil && !s.onItsWay(ctx, tag) {
+			// The library lacks it, so an earlier copy may have left the channel. Only a person who
+			// asks again brings it back.
+			ready, err := s.TG.InReady(ctx, tag)
+			if err != nil {
+				s.searchFailed(err)
+				return takeStop
+			}
+			if !ready {
+				continue
+			}
+		}
 		if !held {
 			ready, err := s.TG.InReady(ctx, tag)
 			if err != nil {

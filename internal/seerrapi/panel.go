@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 
 	"github.com/Aryan-mor/kino/internal/jfapi"
 	"github.com/Aryan-mor/kino/internal/tmdb"
@@ -31,7 +32,10 @@ func (p *Panel) Mount(mux *http.ServeMux, prefix string, guard func(http.Handler
 	mux.HandleFunc("POST "+prefix+"/requests/{id}/approve", guard(p.handleDecide(true)))
 	mux.HandleFunc("POST "+prefix+"/requests/{id}/decline", guard(p.handleDecide(false)))
 	mux.HandleFunc("POST "+prefix+"/requests/approval", guard(p.handleApproval))
+	mux.HandleFunc("POST "+prefix+"/requests/{id}/again", guard(p.handleAgain))
+	mux.HandleFunc("POST "+prefix+"/requests/{id}/future", guard(p.handleFuture))
 	mux.HandleFunc("GET "+prefix+"/discover", guard(p.handleDiscover))
+	mux.HandleFunc("GET "+prefix+"/shows/{tmdb}/seasons", guard(p.handleSeasons))
 }
 
 func (p *Panel) fail(w http.ResponseWriter, err error) {
@@ -160,6 +164,14 @@ type requestView struct {
 	RequestedBy   string    `json:"requestedBy,omitempty"`
 	CreatedAt     string    `json:"createdAt"`
 	UpdatedAt     string    `json:"updatedAt"`
+	// Future adds the seasons that come out later.
+	Future bool `json:"future"`
+	// Missing episodes aired and are searched. Removed ones were in the library, and are only
+	// searched when somebody asks again. Gone says that files are not there any more, also of a film.
+	Missing    []Episode `json:"missing"`
+	Removed    []Episode `json:"removed"`
+	Gone       bool      `json:"gone"`
+	NewSeasons []int     `json:"newSeasons"`
 }
 
 // views shows requests with the names of the people who made them.
@@ -181,6 +193,8 @@ func (p *Panel) views(ctx context.Context, requests ...Request) ([]requestView, 
 		out = append(out, requestView{
 			ID: r.ID, MediaType: r.Type, TMDB: r.TMDB, Title: r.Title, Year: r.Year, PosterPath: r.PosterPath, Seasons: seasons,
 			Status: r.Status, StatusMessage: r.Message, RequestedBy: names[r.RequestedBy], CreatedAt: stamp(r.Created), UpdatedAt: stamp(r.Updated),
+			Future: r.Future, Missing: append([]Episode{}, r.Missing...), Removed: append([]Episode{}, r.Removed...), Gone: r.Gone,
+			NewSeasons: numbers(r.NewSeasons),
 		})
 	}
 	return out, nil
@@ -238,6 +252,7 @@ func (p *Panel) handleCreate(w http.ResponseWriter, r *http.Request) {
 		Year       int        `json:"year"`
 		PosterPath string     `json:"posterPath"`
 		Seasons    seasonPick `json:"seasons"`
+		Future     *bool      `json:"future"`
 	}{Seasons: seasonPick{all: true}}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
@@ -250,7 +265,7 @@ func (p *Panel) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	saved, err := p.Service.Create(r.Context(), NewRequest{
 		Type: body.MediaType, TMDB: body.TMDB, Title: body.Title, Year: body.Year, PosterPath: body.PosterPath,
-		Seasons: body.Seasons.numbers, AllSeasons: body.Seasons.all, UserID: admin.ID, Admin: true,
+		Seasons: body.Seasons.numbers, AllSeasons: body.Seasons.all, Future: body.Future, UserID: admin.ID, Admin: true,
 	})
 	if err != nil {
 		p.fail(w, err)
@@ -262,6 +277,74 @@ func (p *Panel) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, items[0])
+}
+
+// handleAgain searches again for everything a request lacks, removed files too.
+func (p *Panel) handleAgain(w http.ResponseWriter, r *http.Request) {
+	admin, err := p.admin(r.Context())
+	if err != nil {
+		p.fail(w, err)
+		return
+	}
+	if _, err := p.Service.Again(r.Context(), int64(intOf(r.PathValue("id"), 0)), admin.ID); err != nil {
+		p.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// handleFuture turns the seasons that come out later on or off.
+func (p *Panel) handleFuture(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Future *bool `json:"future"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(&body); err != nil || body.Future == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
+		return
+	}
+	if err := p.Service.store.follow(r.Context(), int64(intOf(r.PathValue("id"), 0)), *body.Future); err != nil {
+		p.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+type seasonView struct {
+	Number   int `json:"number"`
+	Episodes int `json:"episodes"`
+	// Have is how many episodes are in the library.
+	Have      int  `json:"have"`
+	Requested bool `json:"requested"`
+}
+
+// handleSeasons lists the seasons of a series that can be requested.
+func (p *Panel) handleSeasons(w http.ResponseWriter, r *http.Request) {
+	if p.Service.o.Titles == nil {
+		p.fail(w, ErrNoTMDB)
+		return
+	}
+	key := mediaKey{TV, intOf(r.PathValue("tmdb"), 0)}
+	title, err := p.Service.o.Titles.Title(r.Context(), key.tmdb, true)
+	if err != nil {
+		p.fail(w, fromTMDB(err))
+		return
+	}
+	have, err := p.Service.standing(r.Context(), key)
+	if err != nil {
+		p.fail(w, err)
+		return
+	}
+	requested, items := numbersOf(have.request.Seasons), []seasonView{}
+	for _, season := range title.Seasons {
+		if season.Number == 0 || season.Episodes == 0 {
+			continue
+		}
+		items = append(items, seasonView{
+			Number: season.Number, Episodes: season.Episodes, Have: len(inLibrary(have.title, []Season{{Number: season.Number}})),
+			Requested: slices.Contains(requested, season.Number),
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "requested": have.request.ID != 0, "future": have.request.Future})
 }
 
 func (p *Panel) handleDelete(w http.ResponseWriter, r *http.Request) {
@@ -285,6 +368,8 @@ type discoverView struct {
 	Partial bool `json:"partial"`
 	// RequestStatus is empty when nobody asked, or when the files of an old request are gone.
 	RequestStatus Status `json:"requestStatus,omitempty"`
+	// NewSeason is a requested series with a season the request does not include.
+	NewSeason bool `json:"newSeason"`
 }
 
 func (p *Panel) handleDiscover(w http.ResponseWriter, r *http.Request) {
@@ -305,9 +390,9 @@ func (p *Panel) handleDiscover(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, err)
 		return
 	}
-	asked := map[mediaKey]Status{}
+	asked := map[mediaKey]Request{}
 	for _, request := range requests {
-		asked[request.key()] = request.Status
+		asked[request.key()] = request
 	}
 	items := []discoverView{}
 	for _, e := range page.Results {
@@ -315,13 +400,14 @@ func (p *Panel) handleDiscover(w http.ResponseWriter, r *http.Request) {
 		if (kind == Movie || kind == TV) && key.kind != kind {
 			continue
 		}
-		in, status := held(titles[key]), asked[key]
+		in, status := held(titles[key]), asked[key].Status
 		if in == statusUnknown && status == Available {
 			status = ""
 		}
 		items = append(items, discoverView{
 			MediaType: key.kind, TMDB: e.ID, Title: e.Label(), Year: e.Year(), Overview: e.Overview, PosterPath: e.Poster,
 			Rating: e.Rating, InLibrary: in != statusUnknown, Partial: in == statusPartial, RequestStatus: status,
+			NewSeason: len(asked[key].NewSeasons) > 0,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "page": page.Page, "pages": page.TotalPages})

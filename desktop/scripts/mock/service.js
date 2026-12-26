@@ -65,7 +65,7 @@ const answerFor = async (request, { pathname, searchParams }, isFirstStart) => {
   if (request.method === "DELETE") {
     return { status: 200, body: users.removeUser(pathname) ?? requests.removeRequest(pathname) };
   }
-  const read = reads[pathname];
+  const read = reads[pathname] ?? requests.seasonsFor(pathname);
   return read
     ? { status: 200, body: read(searchParams) }
     : { status: 404, body: { error: "not found" } };

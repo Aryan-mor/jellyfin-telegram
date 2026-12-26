@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useCallback } from "react";
 import { KINO_INFO_KEY } from "@/features/service/kino-info";
 import { read } from "@/lib/service";
-import { discoverSchema, requestsSchema, type MediaType } from "./schema";
+import { discoverSchema, requestsSchema, seasonsSchema, type MediaType } from "./schema";
 
 const REQUESTS_KEY = ["service", "requests"];
 
@@ -30,6 +30,14 @@ export const useDiscover = ({ query, type, page }: Search) =>
     },
     enabled: query !== "",
     placeholderData: keepPreviousData,
+  });
+
+/** The seasons of a show, read again each time somebody picks from them. */
+export const useSeasons = (tmdbId: number) =>
+  useQuery({
+    queryKey: [...REQUESTS_KEY, "seasons", tmdbId],
+    queryFn: () => read(`/panel/shows/${tmdbId}/seasons`, seasonsSchema),
+    gcTime: 0,
   });
 
 /** Reads the requests again after a change, and what is counted from them. */

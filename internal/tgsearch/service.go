@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,6 +38,30 @@ type Query struct {
 	// Request is a Seerr request. Those run before anything else, and a new one is searched
 	// at once. Direct-channel lookup for a request does not wait between channels.
 	Request bool
+	// Seasons are the seasons of a series to look for. None means every one.
+	Seasons []int
+	// Had are episodes that are or were in the library. They are not copied.
+	Had map[Episode]bool `json:"-"`
+	// Asked are the seasons a person just asked for. What was copied of them before is copied again
+	// when it left the channel. None means every one. Only a query sent to Hurry uses it.
+	Asked []int
+	// Back are episodes a person just asked for that were in the library and left it. They are copied
+	// again however short ago they were copied before.
+	Back []Episode
+}
+
+// Episode is one episode of a series.
+type Episode struct{ Season, Number int }
+
+// wants reports that a file with this hashtag is to be copied.
+func (q Query) wants(tag string) bool {
+	m := reTV.FindStringSubmatch(tag)
+	if q.Movie || m == nil {
+		return true
+	}
+	season, _ := strconv.Atoi(m[2])
+	number, _ := strconv.Atoi(m[3])
+	return (len(q.Seasons) == 0 || slices.Contains(q.Seasons, season)) && !q.Had[Episode{season, number}]
 }
 
 // Text is the hashtag Telegram is asked for.
@@ -71,6 +96,8 @@ type Store interface {
 	SetTrustDenied(ctx context.Context, kind, id string, denied bool) error
 	SeenTag(ctx context.Context, tag string) (string, int, error)
 	MarkSeenTag(ctx context.Context, tag, state string) error
+	SeenAt(ctx context.Context, tag string) (time.Time, error)
+	ForgetTag(ctx context.Context, tag string, until time.Time) error
 	DiscoveredCount(ctx context.Context) (int, error)
 	StateValue(ctx context.Context, key string) (string, error)
 	SetStateValue(ctx context.Context, key, value string) error
@@ -165,6 +192,7 @@ type Service struct {
 	// The maps back the state when Store is nil, and cache trust during a pass.
 	seen       map[string]string
 	tries      map[string]int
+	seenAt     map[string]time.Time
 	sched      map[string]string
 	trust      map[string]catalog.Trust
 	backoffTil time.Time
@@ -266,12 +294,46 @@ func (s *Service) seenState(ctx context.Context, key string) (string, int) {
 
 func (s *Service) markSeen(ctx context.Context, key, state string) {
 	if s.seen == nil {
-		s.seen, s.tries = map[string]string{}, map[string]int{}
+		s.seen, s.tries, s.seenAt = map[string]string{}, map[string]int{}, map[string]time.Time{}
 	}
 	s.seen[key] = state
+	s.seenAt[key] = s.now()
 	s.tries[key]++
 	if s.Store != nil {
 		s.warn("store search state", s.Store.MarkSeenTag(ctx, key, state))
+	}
+}
+
+// intakeTime is how long a copied file may take to be checked, named and posted in the channel.
+// Until then its absence there does not mean that somebody removed it.
+const intakeTime = 6 * time.Hour
+
+// onItsWay reports that a file was copied so recently that it may not be in the channel yet.
+func (s *Service) onItsWay(ctx context.Context, tag string) bool {
+	at := s.seenAt[tag]
+	if s.Store != nil {
+		stored, err := s.Store.SeenAt(ctx, tag)
+		if err != nil {
+			s.warn("read search state", err)
+			return true
+		}
+		at = stored
+	}
+	return s.now().Sub(at) < intakeTime
+}
+
+// forgetTag drops the state that was stored until a moment of a hashtag and of every longer one
+// below it: the language versions of an episode, or the episodes of a season.
+func (s *Service) forgetTag(ctx context.Context, tag string, until time.Time) {
+	for key := range s.seen {
+		if (key == tag || strings.HasPrefix(key, tag+"_")) && !s.seenAt[key].After(until) {
+			delete(s.seen, key)
+			delete(s.tries, key)
+			delete(s.seenAt, key)
+		}
+	}
+	if s.Store != nil {
+		s.warn("forget search state", s.Store.ForgetTag(ctx, tag, until))
 	}
 }
 
@@ -859,7 +921,7 @@ func chooseWith(q Query, hits []tguser.SearchHit, skip map[string]bool, library 
 			continue
 		}
 		exact := tagOf(q, hit.Caption)
-		if exact == "" || skip[exact] {
+		if exact == "" || skip[exact] || !q.wants(exact) {
 			continue
 		}
 		if !found || better(hit, best, score) {

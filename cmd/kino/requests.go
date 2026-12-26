@@ -46,7 +46,17 @@ func newRequestQueue(queue *seerrapi.Service, titles *tmdb.Client, log *slog.Log
 }
 
 func queryOf(r seerrapi.Request) tgsearch.Query {
-	return tgsearch.Query{TMDB: r.TMDB, Movie: r.Type == seerrapi.Movie, Title: r.Title, Year: r.Year, Request: true}
+	q := tgsearch.Query{
+		TMDB: r.TMDB, Movie: r.Type == seerrapi.Movie, Title: r.Title, Year: r.Year, Request: true,
+		Seasons: r.Wanted, Asked: r.Asked, Had: map[tgsearch.Episode]bool{},
+	}
+	for e := range r.Had {
+		q.Had[tgsearch.Episode{Season: e.Season, Number: e.Number}] = true
+	}
+	for _, e := range r.Back {
+		q.Back = append(q.Back, tgsearch.Episode{Season: e.Season, Number: e.Number})
+	}
+	return q
 }
 
 // search asks for a title to be looked for now. Without a running search it stays pending.
@@ -79,7 +89,10 @@ func (q *requestQueue) Queries(ctx context.Context) ([]tgsearch.Query, error) {
 			query.AltTitle = t.Original
 		}
 		query.IMDb, query.Runtime = t.IMDb, t.Minutes
-		if released, err := time.Parse(time.DateOnly, t.Date); err == nil {
+		if !r.Aired.IsZero() {
+			// A new episode is what is waited for, not the first one of the series.
+			query.Release = r.Aired
+		} else if released, err := time.Parse(time.DateOnly, t.Date); err == nil {
 			query.Release = released
 		}
 		out = append(out, query)

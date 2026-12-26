@@ -76,7 +76,7 @@ func TestSavingAnApprovalDecision(t *testing.T) {
 	save := func(tmdb int, ask bool, inLibrary func([]Season) bool, episodes int) (Request, bool) {
 		t.Helper()
 		want := Request{Type: TV, TMDB: tmdb, Seasons: []Season{{Number: 1, Episodes: episodes}}}
-		saved, fresh, err := st.save(t.Context(), want, ask, inLibrary)
+		saved, fresh, err := st.save(t.Context(), want, asking{approve: ask}, inLibrary)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -93,7 +93,7 @@ func TestSavingAnApprovalDecision(t *testing.T) {
 	answers := make(chan bool, 8)
 	for range cap(answers) {
 		go func() {
-			_, changed, err := st.decide(t.Context(), twice.ID, true)
+			_, _, changed, err := st.decide(t.Context(), twice.ID, true)
 			if err != nil {
 				t.Error(err)
 			}
@@ -115,7 +115,7 @@ func TestSavingAnApprovalDecision(t *testing.T) {
 	wantState("an administrator asks for what waits", approved, fresh, Pending, true)
 
 	waiting, _ = save(2, true, missing, 6)
-	if _, _, err := st.decide(t.Context(), waiting.ID, false); err != nil {
+	if _, _, _, err := st.decide(t.Context(), waiting.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	approved, fresh = save(2, false, missing, 6)

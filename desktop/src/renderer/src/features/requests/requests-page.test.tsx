@@ -1,8 +1,8 @@
 import { cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ConfirmHost } from "@/components/confirm";
-import { fakeService, renderWithQueries } from "@/testing/fake-service";
+import { fakeResizeObserver, fakeService, renderWithQueries } from "@/testing/fake-service";
 import { RequestsPage } from "./requests-page";
 
 const READ_INFO = "GET /panel/kino-info";
@@ -10,6 +10,9 @@ const READ_REQUESTS = "GET /panel/requests";
 const DELETE_SEVENTH = "DELETE /panel/requests/7";
 const DISCOVER = "GET /panel/discover";
 const APPROVE_SEVENTH = "POST /panel/requests/7/approve";
+const SEASONS = "GET /panel/shows/5/seasons";
+const AGAIN_SEVENTH = "POST /panel/requests/7/again";
+const FUTURE_SEVENTH = "POST /panel/requests/7/future";
 const SET_APPROVAL = "POST /panel/requests/approval";
 
 const INFO = {
@@ -41,6 +44,8 @@ const show = (answers: Parameters<typeof fakeService>[0], info: object = INFO) =
   );
   return service;
 };
+
+beforeEach(fakeResizeObserver);
 
 afterEach(() => {
   cleanup();
@@ -98,7 +103,13 @@ it("deletes a request only after asking", async () => {
 });
 
 it("searches for a title and requests it with the keys the service reads", async () => {
-  const found = { mediaType: "tv", tmdbId: 5, title: "New Show", year: 2024, posterPath: "/p.jpg" };
+  const found = {
+    mediaType: "movie",
+    tmdbId: 5,
+    title: "New Film",
+    year: 2024,
+    posterPath: "/p.jpg",
+  };
   const owned = { mediaType: "movie", tmdbId: 6, title: "Owned Film", inLibrary: true };
   const service = show({
     [READ_REQUESTS]: () => ({ body: { items: [] } }),
@@ -106,12 +117,57 @@ it("searches for a title and requests it with the keys the service reads", async
   });
 
   await userEvent.type(await screen.findByLabelText("Search for a film or series"), "new & #1");
-  await userEvent.click(await screen.findByRole("button", { name: "Request New Show" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Request New Film" }));
 
   expect(service.sentTo("/panel/requests")).toEqual([found]);
   expect(screen.queryByRole("button", { name: "Request Owned Film" })).toBeNull();
   const searches = service.asked.filter(({ path }) => path.startsWith("/panel/discover"));
   expect(searches[0]?.path).toBe("/panel/discover?query=new+%26+%231&type=all&page=1");
+});
+
+it("requests a new season of a show and not the ones it has", async () => {
+  const found = { mediaType: "tv", tmdbId: 5, title: "New Show", year: 2024, posterPath: "/p.jpg" };
+  const items = [
+    { number: 1, episodes: 8, have: 8, requested: true },
+    { number: 2, episodes: 6, have: 0, requested: false },
+  ];
+  const service = show({
+    [READ_REQUESTS]: () => ({ body: { items: [] } }),
+    [DISCOVER]: () => ({
+      body: { items: [{ ...found, inLibrary: true, requestStatus: "available", newSeason: true }] },
+    }),
+    [SEASONS]: () => ({ body: { items, requested: true, future: false } }),
+  });
+
+  await userEvent.type(await screen.findByLabelText("Search for a film or series"), "new");
+  await userEvent.click(await screen.findByRole("button", { name: "Request New Show" }));
+  await userEvent.click(await screen.findByRole("checkbox", { name: "Also future seasons" }));
+  await userEvent.click(screen.getByRole("button", { name: "Request" }));
+
+  expect(service.sentTo("/panel/requests")).toEqual([{ ...found, seasons: [2], future: true }]);
+});
+
+it("gets removed episodes again and follows a show", async () => {
+  const series = {
+    ...request(7, "Kept Show", "available"),
+    mediaType: "tv",
+    seasons: [1],
+    gone: true,
+    removed: [{ season: 1, episode: 4 }],
+  };
+  const service = show({
+    [READ_REQUESTS]: () => ({ body: { items: [series, request(8, "Kept Film", "available")] } }),
+    [AGAIN_SEVENTH]: () => ({ body: { ok: true } }),
+    [FUTURE_SEVENTH]: () => ({ body: { ok: true } }),
+  });
+
+  expect(await screen.findByText("Removed: S01E04")).toBeDefined();
+  expect(screen.queryByRole("button", { name: /Kept Film again/ })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Get Kept Show again" }));
+  await userEvent.click(screen.getByRole("checkbox", { name: "Also future seasons" }));
+
+  expect(service.asked.some(({ path }) => path === "/panel/requests/7/again")).toBe(true);
+  expect(service.sentTo("/panel/requests/7/future")).toEqual([{ future: true }]);
 });
 
 it("says what is missing without a TMDB key", async () => {
