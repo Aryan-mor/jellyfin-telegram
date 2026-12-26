@@ -158,8 +158,8 @@ func (s *Server) routes() http.Handler {
 	// would stop some of them.
 	user(noContent, "POST /sessions/capabilities", "POST /sessions/capabilities/full", "POST /sessions/playing/ping",
 		"POST /displaypreferences/{id}", "DELETE /videos/activeencodings")
-	user(answer(resultOf[itemDTO](nil)), "GET /items/{itemid}/similar", "GET /shows/{itemid}/similar",
-		"GET /movies/{itemid}/similar", "GET /items/{itemid}/intros", "GET /users/{userid}/items/{itemid}/intros",
+	user(s.handleSimilar, "GET /items/{itemid}/similar", "GET /shows/{itemid}/similar", "GET /movies/{itemid}/similar")
+	user(answer(resultOf[itemDTO](nil)), "GET /items/{itemid}/intros", "GET /users/{userid}/items/{itemid}/intros",
 		"GET /items/suggestions", "GET /users/{userid}/suggestions", "GET /videos/{itemid}/additionalparts",
 		"GET /shows/upcoming", "GET /genres", "GET /persons", "GET /studios",
 		"GET /channels", "GET /livetv/channels", "GET /livetv/programs", "GET /livetv/programs/recommended")
