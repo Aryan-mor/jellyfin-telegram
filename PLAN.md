@@ -53,9 +53,9 @@ Left to do before calling phase 1 finished:
 - [x] Read the next episode ahead.
 - [x] Encrypted backup of `kino.db` in the library channel, and its restore.
 - [x] Send library changes over `/socket`, checked every 30 seconds.
-- [ ] Archive embedded subtitles without a Jellyfin. This still runs only with an external one.
-- [ ] Stop writing `.strm` files when no external Jellyfin reads them. The catalog still uses their
-      paths as names.
+- [x] Archive embedded subtitles without a Jellyfin. Only text tracks, not picture ones.
+- [x] Stop writing `.strm` files when no external Jellyfin reads them. The catalog still uses their
+      paths as names, and files from before stay where they are.
 
 ## Phase 2: requests and the desktop app (done)
 

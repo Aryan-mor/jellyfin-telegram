@@ -66,7 +66,11 @@ func (e *fakeExtractor) ExtractTracks(_ context.Context, url string, tracks []su
 	e.urls = append(e.urls, url)
 	e.mu.Unlock()
 	for _, tr := range tracks {
-		if err := os.WriteFile(filepath.Join(dir, strconv.Itoa(tr.Position)+"."+tr.Ext), cueText(3), 0o600); err != nil {
+		data := cueText(3)
+		if tr.Ext == "ass" {
+			data = []byte("[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hi\n")
+		}
+		if err := os.WriteFile(filepath.Join(dir, strconv.Itoa(tr.Position)+"."+tr.Ext), data, 0o600); err != nil {
 			return err
 		}
 	}

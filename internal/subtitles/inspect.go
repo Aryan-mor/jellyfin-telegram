@@ -36,6 +36,9 @@ type Track struct {
 	Title    string
 }
 
+// IsText reports a subtitle track that holds text and not pictures.
+func (t Track) IsText() bool { return t.Kind == "subtitle" && isTextCodec(t.Codec) }
+
 // Inspection is what the first bytes of a file reveal.
 type Inspection struct {
 	Tracks  []Track
@@ -160,7 +163,7 @@ func HasTrack(tracks []Track, kind, code string) bool {
 func sniffCandidates(tracks []Track) []Track {
 	var out []Track
 	for _, t := range tracks {
-		if t.Kind != "subtitle" || !isTextCodec(t.Codec) || (t.Language != "" && t.Language != "en") {
+		if !t.IsText() || (t.Language != "" && t.Language != "en") {
 			continue
 		}
 		out = append(out, t)

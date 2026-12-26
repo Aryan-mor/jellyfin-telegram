@@ -119,3 +119,45 @@ func TestAddMovesAFileToItsNewTitle(t *testing.T) {
 		t.Errorf("what was learned about the old title stayed: %+v", f)
 	}
 }
+
+// Without an external Jellyfin nothing reads .strm files. The folder of a film still holds what
+// Identify wrote about it, so it has to stay as long as one version of the film does.
+func TestALibraryWithoutStrmFilesKeepsTheFoldersInUse(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.idx.lib.WithoutStrm(func(dir, except string) (bool, error) { return r.cat.FolderUsed(ctx, dir, except) })
+	r.idx.SetIdentifier(fakeIdent{"Family Trip": 77})
+	r.src.video(1, "Family.Trip.720p.mkv", "")
+	r.src.video(2, "Family.Trip.1080p.mkv", "")
+	r.src.video(3, "Lost.S01E02.mkv", "")
+	if _, err := r.idx.Sync(ctx, FullWindow); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.idx.Rewrite(ctx); err != nil {
+		t.Fatal(err)
+	}
+	all, err := r.cat.All(ctx)
+	if err != nil || len(all) != 3 {
+		t.Fatalf("library holds %+v, %v", all, err)
+	}
+	for _, f := range all {
+		if r.exists(f.RelPath) {
+			t.Errorf("%s was written", f.RelPath)
+		}
+	}
+	const nfo = "Movies/Family Trip/movie.nfo"
+	if err := r.idx.remove(ctx, all[0]); err != nil {
+		t.Fatal(err)
+	}
+	if !r.exists(nfo) {
+		t.Fatal("the other version lost its TMDB id")
+	}
+	// The film gets a year, which moves it to another folder.
+	r.src.video(2, "Family.Trip.1999.1080p.mkv", "")
+	if _, err := r.idx.Add(ctx, *r.src.msgs[2].File); err != nil {
+		t.Fatal(err)
+	}
+	if r.exists(nfo) {
+		t.Error("the folder of a title without files stayed")
+	}
+}
