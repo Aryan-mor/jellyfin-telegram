@@ -52,6 +52,7 @@ type itemDTO struct {
 	Height            int               `json:"Height,omitempty"`
 	IsFolder          bool              `json:"IsFolder"`
 	ParentID          string            `json:"ParentId,omitempty"`
+	PlaylistItemID    string            `json:"PlaylistItemId,omitempty"`
 	Type              string            `json:"Type"`
 	People            []personDTO       `json:"People"`
 	Studios           []nameID          `json:"Studios"`
@@ -234,6 +235,8 @@ func collectionType(n *node) string {
 		return "tvshows"
 	case "view:home":
 		return "homevideos"
+	case playlistsKey:
+		return "playlists"
 	}
 	return ""
 }
@@ -247,7 +250,7 @@ func (s *Server) item(n *node, plays map[string]PlayState) itemDTO {
 	}
 	d := itemDTO{
 		Name: f.name, OriginalTitle: f.original, ServerID: s.id, ID: n.ID, Etag: n.ID,
-		DateCreated: jsonTime(n.Added), CanDownload: !n.folder(), SortName: s.sortName(n),
+		DateCreated: jsonTime(n.Added), CanDelete: n.Kind == kindPlaylist, CanDownload: !n.folder(), SortName: s.sortName(n),
 		PremiereDate: jsonDate(f.date), Overview: f.overview, Taglines: []string{}, Genres: []string{},
 		GenreItems: []nameID{}, CommunityRating: math.Round(f.rating*10) / 10, RunTimeTicks: s.runtimeTicks(n),
 		PlayAccess: "Full", ProductionYear: year, ProviderIDs: providerIDs(f), IsFolder: n.folder(), Type: n.Kind,
@@ -348,7 +351,7 @@ func providerIDs(f facts) map[string]string {
 
 func mediaType(n *node) string {
 	switch n.Kind {
-	case kindMovie, kindEpisode, kindVideo:
+	case kindMovie, kindEpisode, kindVideo, kindPlaylist:
 		return "Video"
 	case kindPhoto:
 		return "Photo"

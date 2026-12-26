@@ -150,7 +150,7 @@ func (s *Server) signedIn(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		me := sessionOf(r).User
-		if id := requestedUser(r); id != "" && id != me.ID && !me.Admin {
+		if id := requestedUser(r); id != "" && !me.mayActFor(id) {
 			http.Error(w, "this is another user", http.StatusForbidden)
 			return
 		}
@@ -182,6 +182,9 @@ func (s *Server) refuse(w http.ResponseWriter, err error) {
 	}
 	s.fail(w, err)
 }
+
+// mayActFor reports whether a request of u may be about this user.
+func (u User) mayActFor(userID string) bool { return userID == u.ID || u.Admin }
 
 func requestedUser(r *http.Request) string {
 	return normalID(firstOf(r.PathValue("userid"), queryOf(r).get("userid")))

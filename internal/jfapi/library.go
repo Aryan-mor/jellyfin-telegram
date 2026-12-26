@@ -24,13 +24,14 @@ const libraryTTL = 10 * time.Second
 
 // Kinds of items, as Jellyfin names them.
 const (
-	kindFolder  = "CollectionFolder"
-	kindMovie   = "Movie"
-	kindSeries  = "Series"
-	kindSeason  = "Season"
-	kindEpisode = "Episode"
-	kindVideo   = "Video"
-	kindPhoto   = "Photo"
+	kindFolder   = "CollectionFolder"
+	kindMovie    = "Movie"
+	kindSeries   = "Series"
+	kindSeason   = "Season"
+	kindEpisode  = "Episode"
+	kindVideo    = "Video"
+	kindPhoto    = "Photo"
+	kindPlaylist = "Playlist"
 )
 
 var (
