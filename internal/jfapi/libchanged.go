@@ -21,6 +21,7 @@ type libraryUpdate struct {
 	ItemsRemoved       []string
 	ItemsUpdated       []string
 	CollectionFolders  []string
+	IsEmpty            bool // always false when sent, but the Android TV app crashes without it
 }
 
 func (u libraryUpdate) empty() bool {
