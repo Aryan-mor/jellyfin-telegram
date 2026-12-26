@@ -477,12 +477,17 @@ func (s *Service) searchOne(ctx context.Context, q Query, searches, copied *int)
 	case q.Movie:
 		steps = []func() Outcome{hashtag, direct, news}
 	}
+	result := Missing
 	for _, step := range steps {
-		if o := step(); o != Missing {
+		switch o := step(); {
+		case o == Have && !q.Movie:
+			// Other episodes may still be found by the next step.
+			result = Have
+		case o != Missing:
 			return o, notes
 		}
 	}
-	return Missing, notes
+	return result, notes
 }
 
 func outcomeOf(copied, have, stop bool) Outcome {

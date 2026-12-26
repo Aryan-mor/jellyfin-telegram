@@ -46,6 +46,8 @@ func (s *Service) searchDirect(ctx context.Context, q Query, searches, copied *i
 	if !q.Movie {
 		limit = seriesHits
 	}
+	// A series goes on past episodes it holds, and says so only when nothing new turned up.
+	held, before := false, *copied
 	used := 0
 	for _, src := range channels {
 		if used >= channelBudget || *copied >= 3 {
@@ -72,13 +74,16 @@ func (s *Service) searchDirect(ctx context.Context, q Query, searches, copied *i
 					return found, false, false
 				}
 			case takeHave:
-				return found, false, true
+				if q.Movie {
+					return found, false, true
+				}
+				held = true
 			case takeStop:
 				return found, true, false
 			}
 		}
 	}
-	return found, false, false
+	return found, false, held && *copied == before
 }
 
 const (
@@ -148,6 +153,9 @@ func (s *Service) takeFile(ctx context.Context, q Query, hits []tguser.SearchHit
 		if held {
 			if q.Movie {
 				return takeHave
+			}
+			if result == takeNone {
+				result = takeHave
 			}
 			continue
 		}

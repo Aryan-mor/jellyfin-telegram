@@ -90,11 +90,19 @@ func TestHeldEpisodesLeaveTheHashtagStepItsTurn(t *testing.T) {
 	}}
 	now := time.Now()
 	s := seriesService(tg, &now)
+	var last Outcome
+	s.Report = func(_ context.Context, _ Query, o Outcome) { last = o }
 	s.pass(context.Background())
 	now = now.Add(15 * time.Minute)
 	s.pass(context.Background())
 	if fmt.Sprint(tg.got) != "[1 92]" {
 		t.Fatalf("copied %v", tg.got)
+	}
+	// Everything found is held, so the request is not reported as missing.
+	now = now.Add(7 * time.Hour)
+	s.pass(context.Background())
+	if last != Have || len(tg.got) != 2 {
+		t.Fatalf("outcome %v, copied %v", last, tg.got)
 	}
 }
 
