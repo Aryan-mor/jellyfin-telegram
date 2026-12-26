@@ -19,12 +19,19 @@ type Library struct {
 	baseURL string
 	token   string
 	channel int64
+	// listed is nil while .strm files are written.
+	listed func(dir, except string) (bool, error)
 }
 
 // New returns a Library. baseURL and token go into every .strm file.
 func New(root, baseURL, token string, channel int64) *Library {
 	return &Library{root: root, baseURL: strings.TrimRight(baseURL, "/"), token: token, channel: channel}
 }
+
+// WithoutStrm stops the writing of .strm files, which only an external Jellyfin reads. listed then
+// tells which folders are still in use: it reports whether the library has a file below dir other
+// than except.
+func (l *Library) WithoutStrm(listed func(dir, except string) (bool, error)) { l.listed = listed }
 
 // Prepare creates the top-level folders that Jellyfin libraries point at.
 func (l *Library) Prepare() error {
@@ -49,7 +56,7 @@ func (l *Library) StreamURL(messageID int) string {
 // PlaybackInfo until it restarts.
 func (l *Library) WriteStrm(rel string, messageID int) (bool, error) {
 	full, err := l.resolve(rel)
-	if err != nil {
+	if err != nil || l.listed != nil {
 		return false, err
 	}
 	old, statErr := os.Stat(full)
@@ -124,7 +131,7 @@ func (l *Library) WriteBytes(rel string, data []byte) error {
 	return err
 }
 
-// Remove deletes a file, then every parent folder holding no other .strm file.
+// Remove deletes a file, then every parent folder that no other video uses.
 // The Movies, Shows and Home folders themselves are kept.
 func (l *Library) Remove(rel string) error {
 	full, err := l.resolve(rel)
@@ -139,7 +146,7 @@ func (l *Library) Remove(rel string) error {
 		if err != nil {
 			return err
 		}
-		has, err := containsStrm(fullDir)
+		has, err := l.inUse(dir, fullDir, rel)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -154,6 +161,13 @@ func (l *Library) Remove(rel string) error {
 		}
 	}
 	return nil
+}
+
+func (l *Library) inUse(dir, fullDir, removed string) (bool, error) {
+	if l.listed != nil {
+		return l.listed(dir, removed)
+	}
+	return containsStrm(fullDir)
 }
 
 func (l *Library) resolve(rel string) (string, error) {

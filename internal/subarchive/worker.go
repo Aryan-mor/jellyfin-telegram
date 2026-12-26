@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -40,11 +41,20 @@ type Extractor interface {
 	ExtractTracks(ctx context.Context, url string, tracks []subtitles.ExtractTrack, dir string) error
 }
 
+// Probes knows the tracks inside a video. *extsubs.Store does. ok is false for a video that was not
+// measured yet.
+type Probes interface {
+	Probe(f media.File) (info subtitles.Inspection, ok bool)
+}
+
 // Worker handles one video at a time in each of its two lanes, so a whole library cannot flood
 // Telegram. RunOnce takes the files whose subtitles can be picked out. RunWhole takes the few that
 // have to be read from start to end, which lasts most of an hour and must not hold up the others.
 type Worker struct {
-	Catalog       *catalog.Catalog
+	Catalog *catalog.Catalog
+	// Probes is set when no external Jellyfin runs. Client, Prober and SubtitlesRoot are then unused,
+	// and only text tracks are archived.
+	Probes        Probes
 	Client        *jellyfin.Client
 	Prober        *jellyfin.Prober
 	Channel       Channel
@@ -103,16 +113,12 @@ func (w *Worker) next(ctx context.Context, whole bool) (bool, error) {
 	if len(pending) == 0 {
 		return false, nil
 	}
-	userID, err := w.Client.AdminUserID(ctx)
-	if err != nil {
-		return false, err
-	}
-	index, err := w.Prober.Index(ctx, userID)
+	userID, locate, err := w.locator(ctx)
 	if err != nil {
 		return false, err
 	}
 	for _, f := range pending {
-		match, ok := index.Locate(f)
+		match, ok := locate(f)
 		if !ok {
 			continue
 		}
@@ -140,6 +146,50 @@ func (w *Worker) next(ctx context.Context, whole bool) (bool, error) {
 	return false, nil
 }
 
+// locator finds files in Jellyfin. Without one a file is there once it was measured.
+func (w *Worker) locator(ctx context.Context) (userID string, locate func(media.File) (jellyfin.Located, bool), err error) {
+	if w.Probes != nil {
+		return "", func(f media.File) (jellyfin.Located, bool) { return jellyfin.Located{}, w.measured(ctx, f) }, nil
+	}
+	if userID, err = w.Client.AdminUserID(ctx); err != nil {
+		return "", nil, err
+	}
+	index, err := w.Prober.Index(ctx, userID)
+	if err != nil {
+		return "", nil, err
+	}
+	return userID, index.Locate, nil
+}
+
+// measured reports that the tracks of a file are known. The catalog comes back from a backup without
+// them, so a file that lacks them is marked to be measured again.
+func (w *Worker) measured(ctx context.Context, f media.File) bool {
+	_, ok := w.Probes.Probe(f)
+	if !ok {
+		if err := w.Catalog.MarkProbed(ctx, f.MessageID, time.Unix(0, 0)); err != nil {
+			w.Log.Warn("cannot have a file measured again", "message", f.MessageID, "err", err)
+		}
+	}
+	return ok
+}
+
+// tracks lists what there is to extract from a file.
+func (w *Worker) tracks(ctx context.Context, f media.File, sourceID, userID string) (jellyfin.SubtitleInfo, error) {
+	if w.Probes == nil {
+		return w.Prober.SubtitleStreams(ctx, f, sourceID, userID)
+	}
+	probe, _ := w.Probes.Probe(f)
+	var info jellyfin.SubtitleInfo
+	for _, t := range probe.Tracks {
+		if t.IsText() {
+			info.Extractable = append(info.Extractable, jellyfin.SubtitleStream{
+				Index: t.Index, Position: t.Index, Codec: t.Codec, Language: t.Language,
+			})
+		}
+	}
+	return info, nil
+}
+
 // kept drops sizes the settings file does not want. They stay pending.
 func (w *Worker) kept(files []media.File) []media.File {
 	if w.Settings == "" {
@@ -159,16 +209,16 @@ func (w *Worker) kept(files []media.File) []media.File {
 }
 
 // Verify puts back archived subtitles that Jellyfin's cache has lost. It reads only the archive.
+// Without Jellyfin there is no such cache.
 func (w *Worker) Verify(ctx context.Context) error {
+	if w.Probes != nil {
+		return nil
+	}
 	done, err := w.Catalog.ExtractDone(ctx)
 	if err != nil || len(done) == 0 {
 		return err
 	}
-	userID, err := w.Client.AdminUserID(ctx)
-	if err != nil {
-		return err
-	}
-	index, err := w.Prober.Index(ctx, userID)
+	userID, locate, err := w.locator(ctx)
 	if err != nil {
 		return err
 	}
@@ -176,11 +226,11 @@ func (w *Worker) Verify(ctx context.Context) error {
 		if !indexqual.LoadKeepsFile(w.Settings, f) {
 			continue
 		}
-		match, ok := index.Locate(f)
+		match, ok := locate(f)
 		if !ok {
 			continue
 		}
-		info, err := w.Prober.SubtitleStreams(ctx, f, match.SourceID, userID)
+		info, err := w.tracks(ctx, f, match.SourceID, userID)
 		if err != nil {
 			return err
 		}
@@ -200,7 +250,7 @@ func (w *Worker) process(ctx context.Context, f media.File, m jellyfin.Located, 
 			return err
 		}
 	}
-	info, err := w.Prober.SubtitleStreams(ctx, f, m.SourceID, userID)
+	info, err := w.tracks(ctx, f, m.SourceID, userID)
 	if err != nil {
 		return err
 	}
@@ -260,14 +310,24 @@ func (w *Worker) process(ctx context.Context, f media.File, m jellyfin.Located, 
 	return w.finish(ctx, f, hash, media.ExtractDone)
 }
 
-// restore installs the archive that is already in the channel, if there is a good one. It reports
-// whether the file is done. An archive whose bytes are not the ones the signed post names is
-// ignored, so a wrong or tampered archive from another installation costs nothing but a warning.
+// restore installs an archive that is already in the channel, if there is a good one. It reports
+// whether the file is done.
 func (w *Worker) restore(ctx context.Context, f media.File, m jellyfin.Located, userID string, info jellyfin.SubtitleInfo) (bool, error) {
-	att, ok, err := w.findArchive(ctx, f)
-	if err != nil || !ok {
+	found, err := w.archivesOf(ctx, f)
+	if err != nil {
 		return false, err
 	}
+	for _, att := range found {
+		if done, err := w.restoreFrom(ctx, att, f, m, userID, info); err != nil || done {
+			return done, err
+		}
+	}
+	return false, nil
+}
+
+// restoreFrom installs one archive. An archive whose bytes are not the ones the signed post names is
+// ignored, so a wrong or tampered archive from another installation costs nothing but a warning.
+func (w *Worker) restoreFrom(ctx context.Context, att media.Attachment, f media.File, m jellyfin.Located, userID string, info jellyfin.SubtitleInfo) (bool, error) {
 	data, err := w.Channel.Download(ctx, att.MessageID, att.DocID, att.Size)
 	if err != nil {
 		return false, fmt.Errorf("download archive: %w", err)
@@ -280,12 +340,27 @@ func (w *Worker) restore(ctx context.Context, f media.File, m jellyfin.Located, 
 	if err != nil {
 		return false, err
 	}
+	if !covers(entries, info) {
+		w.Log.Info("an archive in the channel lacks a track", "message", f.MessageID, "archive", att.MessageID)
+		return false, nil
+	}
 	w.replaceHollow(ctx, f, m, userID, info, entries)
 	if err := w.install(m.SourceID, info, entries); err != nil {
 		return false, err
 	}
 	w.Log.Info("subtitles restored from the channel", "message", f.MessageID, "tracks", len(entries))
 	return true, w.finish(ctx, f, sign.ArchiveHash(data), media.ExtractDone)
+}
+
+// covers reports that an archive has every track. An installation without Jellyfin leaves the
+// picture subtitles out, and older versions of Kino saved styled ones without their times.
+func covers(entries []Entry, info jellyfin.SubtitleInfo) bool {
+	for _, s := range info.Extractable {
+		if !slices.ContainsFunc(entries, func(e Entry) bool { return e.Position == s.Position && !e.Untimed() }) {
+			return false
+		}
+	}
+	return true
 }
 
 // archiveCaption is the caption of the archive: signed in the shared library, plain otherwise.
@@ -318,30 +393,30 @@ func (w *Worker) finish(ctx context.Context, f media.File, archiveHash, state st
 	return w.Catalog.SetExtractState(ctx, f.MessageID, state)
 }
 
-func (w *Worker) findArchive(ctx context.Context, f media.File) (media.Attachment, bool, error) {
+// archivesOf lists the archives of a video, the newest first. There are two when the first one
+// lacked a track.
+func (w *Worker) archivesOf(ctx context.Context, f media.File) ([]media.Attachment, error) {
 	all, err := w.Catalog.Attachments(ctx)
 	if err != nil {
-		return media.Attachment{}, false, err
+		return nil, err
 	}
 	want := Name(f.MessageID, f.DocID)
 	// The name ends with the document id of the video, which a forward or a copy keeps, so the
 	// archive is found even when the video has another message id in this channel.
 	ending := "-" + strconv.FormatInt(f.DocID, 10) + ".zip"
-	var other media.Attachment
-	found := false
-	for _, a := range all {
+	var own, others []media.Attachment
+	for _, a := range slices.Backward(all) {
 		// DocID is empty on a row written right after sending, until the next sync fills it.
 		if a.DocID == 0 {
 			continue
 		}
 		if a.FileName == want {
-			return a, true, nil
-		}
-		if !found && IsArchiveName(a.FileName) && strings.HasSuffix(a.FileName, ending) {
-			other, found = a, true
+			own = append(own, a)
+		} else if IsArchiveName(a.FileName) && strings.HasSuffix(a.FileName, ending) {
+			others = append(others, a)
 		}
 	}
-	return other, found, nil
+	return append(own, others...), nil
 }
 
 func (w *Worker) extract(ctx context.Context, f media.File, info jellyfin.SubtitleInfo, whole bool) ([]Entry, error) {
@@ -487,6 +562,9 @@ func (w *Worker) folder(sourceID string) (string, error) {
 }
 
 func (w *Worker) cacheComplete(sourceID string, info jellyfin.SubtitleInfo) bool {
+	if w.Probes != nil {
+		return false
+	}
 	dir, err := w.folder(sourceID)
 	if err != nil {
 		return false
@@ -517,12 +595,18 @@ func (w *Worker) loadCached(sourceID string, info jellyfin.SubtitleInfo) ([]Entr
 		}
 		entries = append(entries, Entry{Position: s.Position, Ext: s.Ext(), Language: s.Language, Data: data})
 	}
+	if !covers(entries, info) {
+		return nil, nil
+	}
 	return entries, nil
 }
 
 // install writes every track where Jellyfin looks for it. All tracks are needed: Jellyfin extracts
 // any that are missing whenever one embedded track is requested.
 func (w *Worker) install(sourceID string, info jellyfin.SubtitleInfo, entries []Entry) error {
+	if w.Probes != nil {
+		return nil
+	}
 	byPosition := make(map[int]Entry, len(entries))
 	for _, e := range entries {
 		byPosition[e.Position] = e

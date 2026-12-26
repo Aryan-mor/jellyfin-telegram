@@ -87,10 +87,7 @@ func (s *Store) List(ctx context.Context, f media.File) ([]Track, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, a := range all {
-		if a.DocID == 0 || a.Size > maxAttachment || !s.owns(a, f) {
-			continue
-		}
+	for _, a := range s.owned(all, f) {
 		tracks, err := s.attachment(ctx, f, a)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -153,6 +150,26 @@ func (s *Store) folder(f media.File) string {
 	return filepath.Join(s.Dir, strconv.FormatInt(f.DocID, 10))
 }
 
+// owned picks the channel files of a video. A newer archive takes the place of an older one.
+func (s *Store) owned(all []media.Attachment, f media.File) []media.Attachment {
+	var out []media.Attachment
+	archive := -1
+	for _, a := range all {
+		if a.DocID == 0 || a.Size > maxAttachment || !s.owns(a, f) {
+			continue
+		}
+		if subarchive.IsArchiveName(a.FileName) {
+			if archive >= 0 {
+				out[archive] = a
+				continue
+			}
+			archive = len(out)
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
 func (s *Store) owns(a media.Attachment, f media.File) bool {
 	if subarchive.IsArchiveName(a.FileName) {
 		_, doc, ok := subarchive.ParseName(a.FileName)
@@ -209,8 +226,13 @@ func (s *Store) unpack(f media.File, a media.Attachment, data []byte) (tracks []
 		if err != nil {
 			return nil, nil, err
 		}
+		inside, _ := s.Probe(f)
 		for _, e := range entries {
-			add(lang.Normalize(e.Language), "", e.Ext, string(e.Data))
+			if e.Empty() || e.Untimed() {
+				continue
+			}
+			language := lang.Normalize(e.Language)
+			add(language, embeddedTitle(inside.Tracks, e.Position, language), e.Ext, string(e.Data))
 		}
 		return tracks, texts, nil
 	}
@@ -227,6 +249,21 @@ func (s *Store) unpack(f media.File, a media.Attachment, data []byte) (tracks []
 		add(s.languageOf(file), strings.TrimSuffix(path.Base(file.Name), path.Ext(file.Name)), file.Ext, file.Text)
 	}
 	return tracks, texts, nil
+}
+
+// embeddedTitle names an archived track. The same track is also listed inside the video, for players
+// that can show it there.
+func embeddedTitle(inside []subtitles.Track, position int, language string) string {
+	name := ""
+	for _, t := range inside {
+		if t.Index == position {
+			name = t.Title
+		}
+	}
+	if name == "" && language != "" {
+		name = strings.ToUpper(lang.ISO3(language))
+	}
+	return strings.TrimSpace(name + " (from the video)")
 }
 
 // sameEpisode leaves out the other episodes of a season pack.

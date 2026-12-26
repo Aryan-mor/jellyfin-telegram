@@ -6,6 +6,9 @@
 // the result next to the video as a channel message, and places it in Jellyfin's subtitle cache.
 // Jellyfin then finds nothing left to extract. If the cache or this service's data is ever lost,
 // the subtitles come back from the channel without touching the video.
+//
+// Without an external Jellyfin the archive in the channel is all there is. The built-in media server
+// reads it from there.
 package subarchive
 
 import (
@@ -56,6 +59,15 @@ type Entry struct {
 	Language string `json:"language,omitempty"`
 	Data     []byte `json:"-"`
 }
+
+// Empty reports a track that had no lines.
+func (e Entry) Empty() bool { return len(e.Data) == 0 || bytes.Equal(e.Data, placeholder(e.Ext)) }
+
+// reUntimed is a line of styled subtitles as a Matroska block holds it: a number, then the layer.
+var reUntimed = regexp.MustCompile(`(?m)^\d+,[^,\n]*,`)
+
+// Untimed reports a styled track that an older version of Kino saved without its times.
+func (e Entry) Untimed() bool { return (e.Ext == "ass" || e.Ext == "ssa") && reUntimed.Match(e.Data) }
 
 func (e Entry) fileName() string { return strconv.Itoa(e.Position) + "." + e.Ext }
 

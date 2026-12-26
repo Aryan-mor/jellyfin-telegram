@@ -75,12 +75,15 @@ func TestListGathersEverySource(t *testing.T) {
 	archive, err := subarchive.Build([]subarchive.Entry{
 		{Position: 2, Ext: "srt", Language: "eng", Data: []byte(srt)},
 		{Position: 3, Ext: "sup", Language: "ger", Data: []byte{1, 2}},
+		{Position: 4, Ext: "ass", Language: "ger", Data: []byte{0}}, // a track without lines
+		{Position: 5, Ext: "ass", Language: "ger", Data: []byte("[Events]\n0,0,Default,,0,0,0,,Hi\n")},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	channel := &fakeChannel{
 		list: []media.Attachment{
+			{MessageID: 19, DocID: 119, FileName: subarchive.Name(10, 77)}, // replaced by the next one
 			{MessageID: 20, DocID: 120, FileName: subarchive.Name(10, 77)},
 			{MessageID: 21, DocID: 121, FileName: "../../evil.fa.srt", ReplyTo: 10},
 			{MessageID: 22, DocID: 122, FileName: "other.srt", ReplyTo: 11},
@@ -91,6 +94,9 @@ func TestListGathersEverySource(t *testing.T) {
 	s := &Store{Dir: t.TempDir(), Catalog: channel, Channel: channel, Language: "fa", Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	f := media.File{MessageID: 10, DocID: 77, FileName: "Film.2020.mkv"}
 	if err := s.SaveResolved(f, "fa", ".srt", srt); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveProbe(f, subtitles.Inspection{Tracks: []subtitles.Track{{Kind: "subtitle", Index: 2, Title: "SDH"}}}); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -107,6 +113,9 @@ func TestListGathersEverySource(t *testing.T) {
 		}
 		if strings.Join(got, " ") != "fa/srt en/srt fa/srt" {
 			t.Fatalf("tracks = %v", got)
+		}
+		if tracks[1].Title != "SDH (from the video)" {
+			t.Errorf("archived track is called %q", tracks[1].Title)
 		}
 	}
 	// Two good files are read once. The broken one is tried on both calls.

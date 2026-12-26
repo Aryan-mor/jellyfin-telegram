@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -234,22 +235,32 @@ func TestArchiveIsFoundByTheDocumentIdOfItsVideo(t *testing.T) {
 		}
 	}
 	w := &Worker{Catalog: cat}
+	found := func(message int, doc int64) (ids []int) {
+		t.Helper()
+		archives, err := w.archivesOf(ctx, media.File{MessageID: message, DocID: doc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range archives {
+			ids = append(ids, a.MessageID)
+		}
+		return ids
+	}
 	// The same video posted again, with another message id, still finds its archive.
-	got, ok, err := w.findArchive(ctx, media.File{MessageID: 41, DocID: 777})
-	if err != nil || !ok || got.MessageID != 5 {
-		t.Fatalf("by document id: %+v %v %v", got, ok, err)
+	if got := found(41, 777); !slices.Equal(got, []int{5}) {
+		t.Fatalf("by document id: %v", got)
 	}
 	// An exact name wins over a match by document id.
 	if err := cat.PutAttachment(ctx, media.Attachment{MessageID: 9, DocID: 90, Size: 1, FileName: Name(41, 777)}); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok, _ := w.findArchive(ctx, media.File{MessageID: 41, DocID: 777}); !ok || got.MessageID != 9 {
-		t.Fatalf("exact name: %+v %v", got, ok)
+	if got := found(41, 777); !slices.Equal(got, []int{9, 5}) {
+		t.Fatalf("exact name: %v", got)
 	}
-	if _, ok, _ := w.findArchive(ctx, media.File{MessageID: 12, DocID: 888}); ok {
+	if len(found(12, 888)) > 0 {
 		t.Fatal("an archive that is not synced yet was found")
 	}
-	if _, ok, _ := w.findArchive(ctx, media.File{MessageID: 1, DocID: 4242}); ok {
+	if len(found(1, 4242)) > 0 {
 		t.Fatal("an archive of another video was found")
 	}
 }

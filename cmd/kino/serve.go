@@ -225,6 +225,9 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 	if err := checkChannelUnchanged(ctx, cat, cfg.ChannelID); err != nil {
 		return err
 	}
+	if cfg.Standalone() {
+		lib.WithoutStrm(folderUsed(ctx, cat))
+	}
 
 	// Seerr's download, unpacking and first start do not need Jellyfin, so they run beside it. The panel
 	// does not wait for them: /seerr/ shows how far Seerr is until it is ready.
@@ -292,6 +295,9 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 			return err
 		}
 		homeLib := library.New(cfg.LibraryDir, streamBase, token, cfg.HomeChannelID)
+		if cfg.Standalone() {
+			homeLib.WithoutStrm(folderUsed(ctx, homeCat))
+		}
 		homeIdx = indexer.New(home.Reader{Pool: pool, Channel: cfg.HomeChannelID}, homeCat, homeLib, store, log)
 		homeIdx.SetPersonal()
 	}
@@ -556,8 +562,8 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 	archiveDone := make(chan struct{})
 	go func() {
 		defer close(archiveDone)
-		if prober != nil {
-			archiveLoop(ctx, cfg, cat, prober, pool, lib, hub, log)
+		if prober != nil || own != nil {
+			archiveLoop(ctx, cfg, envPath, cat, prober, own, pool, lib, hub, log)
 		}
 	}()
 
@@ -576,6 +582,11 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 		}
 	}
 	return result
+}
+
+// folderUsed answers from the catalog which library folders still hold a video.
+func folderUsed(ctx context.Context, cat *catalog.Catalog) func(dir, except string) (bool, error) {
+	return func(dir, except string) (bool, error) { return cat.FolderUsed(ctx, dir, except) }
 }
 
 func uploadPace(cfg config.Config) tguser.Pace {
@@ -1149,7 +1160,7 @@ func openGroup(ctx context.Context, cfg config.Config, envPath string, pool *tgp
 		Cat: cat, TG: pool, Key: key, Trust: trust, Bots: bots,
 		DeleteOriginals: cfg.InboxDeleteOriginals, Lang: cfg.SubtitleLanguage, Log: log,
 		// A post starts as "subtitles" only when this installation will prepare them.
-		Subtitles: cfg.JellyfinEnabled() && cfg.ExtractBytesPerSecond > 0,
+		Subtitles: archivesSubtitles(cfg),
 		Sizes:     func() indexqual.Set { return indexqual.Load(envPath) },
 		Blocks:    pool,
 	}
@@ -1425,8 +1436,22 @@ func truthy(v any) bool {
 	}
 }
 
-// archiveLoop keeps the embedded subtitles of every video in the channel, one video at a time.
-func archiveLoop(ctx context.Context, cfg config.Config, cat *catalog.Catalog, prober *jellyfin.Prober, pool *tgpool.Pool, lib *library.Library, hub *groupHub, log *slog.Logger) {
+// archivesSubtitles reports that archiveLoop will work here. Without Jellyfin the tracks of a video
+// are only known when ffprobe is there.
+func archivesSubtitles(cfg config.Config) bool {
+	if cfg.ExtractBytesPerSecond == 0 {
+		return false
+	}
+	if !cfg.Standalone() {
+		return cfg.JellyfinEnabled()
+	}
+	_, err := subtitles.FindTools(cfg.FFprobePath)
+	return err == nil
+}
+
+// archiveLoop keeps the embedded subtitles of every video in the channel, one video at a time. The
+// tracks come from prober, or from own without an external Jellyfin.
+func archiveLoop(ctx context.Context, cfg config.Config, envPath string, cat *catalog.Catalog, prober *jellyfin.Prober, own *builtin, pool *tgpool.Pool, lib *library.Library, hub *groupHub, log *slog.Logger) {
 	if cfg.ExtractBytesPerSecond == 0 {
 		log.Info("subtitle extraction is off")
 		return
@@ -1436,26 +1461,18 @@ func archiveLoop(ctx context.Context, cfg config.Config, cat *catalog.Catalog, p
 		log.Warn("subtitle extraction is off", "err", err)
 		return
 	}
-	client := jellyfin.New(cfg.JellyfinURL, cfg.JellyfinAPIKey)
-	dataDir := cfg.JellyfinDataDir
-	if dataDir == "" {
-		if dataDir, err = client.ProgramDataPath(ctx); err != nil {
-			log.Warn("subtitle extraction is off, cannot ask Jellyfin for its data folder", "err", err)
-			return
-		}
-	}
-	root := filepath.Join(dataDir, "data", "subtitles")
-	if _, err := os.Stat(filepath.Dir(root)); err != nil {
-		log.Warn("subtitle extraction is off, set JELLYFIN_DATA_DIR to Jellyfin's data folder", "path", dataDir)
-		return
-	}
 	w := &subarchive.Worker{
-		Catalog: cat, Client: client, Prober: prober, Channel: pool, Extractor: tools,
-		Resolver: prober.Replacements(), SubtitlesRoot: root,
+		Catalog: cat, Channel: pool, Extractor: tools,
 		Open: func(ctx context.Context, f media.File) io.ReaderAt {
 			return pool.Open(ctx, f.MessageID, f.DocID, f.Size)
 		},
-		StreamURL: lib.StreamURL, Log: log, Settings: prober.Settings,
+		StreamURL: lib.StreamURL, Log: log, Settings: envPath,
+	}
+	if own != nil {
+		w.Probes = own.subs
+	} else if err := archiveForJellyfin(ctx, cfg, prober, w); err != nil {
+		log.Warn("subtitle extraction is off", "err", err)
+		return
 	}
 	if cfg.SignedLibrary {
 		w.Forum = lazyForum{hub}
@@ -1488,6 +1505,24 @@ func archiveLoop(ctx context.Context, cfg config.Config, cat *catalog.Catalog, p
 	jobs.Go(func() { repeatWork(ctx, archiveIdle, drain(w.RunWhole)) })
 	jobs.Go(func() { repeatWork(ctx, reconcileEvery, verify) })
 	jobs.Wait()
+}
+
+// archiveForJellyfin makes the worker ask an external Jellyfin for the tracks and fill its cache.
+func archiveForJellyfin(ctx context.Context, cfg config.Config, prober *jellyfin.Prober, w *subarchive.Worker) error {
+	client := jellyfin.New(cfg.JellyfinURL, cfg.JellyfinAPIKey)
+	dataDir := cfg.JellyfinDataDir
+	if dataDir == "" {
+		var err error
+		if dataDir, err = client.ProgramDataPath(ctx); err != nil {
+			return fmt.Errorf("cannot ask Jellyfin for its data folder: %w", err)
+		}
+	}
+	root := filepath.Join(dataDir, "data", "subtitles")
+	if _, err := os.Stat(filepath.Dir(root)); err != nil {
+		return fmt.Errorf("set JELLYFIN_DATA_DIR to Jellyfin's data folder, %s is not it", dataDir)
+	}
+	w.Client, w.Prober, w.SubtitlesRoot, w.Resolver = client, prober, root, prober.Replacements()
+	return nil
 }
 
 // sweepEvery is how often unused video blocks are looked for.

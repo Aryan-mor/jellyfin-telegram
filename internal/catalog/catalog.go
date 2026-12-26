@@ -294,6 +294,14 @@ func (c *Catalog) PathTaken(ctx context.Context, relPath string, messageID int) 
 	return n > 0, err
 }
 
+// FolderUsed reports whether a file other than except lies below a library folder.
+func (c *Catalog) FolderUsed(ctx context.Context, dir, except string) (bool, error) {
+	var used bool
+	err := c.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM files WHERE substr(rel_path, 1, length(?1))=?1 AND rel_path<>?2)`,
+		dir+"/", except).Scan(&used)
+	return used, err
+}
+
 // MarkProbed records a successful probe.
 func (c *Catalog) MarkProbed(ctx context.Context, messageID int, at time.Time) error {
 	_, err := c.db.ExecContext(ctx, `UPDATE files SET probed_at=? WHERE message_id=?`, at.Unix(), messageID)
