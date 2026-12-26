@@ -159,13 +159,14 @@ func (s *Server) routes() http.Handler {
 	user(noContent, "POST /sessions/capabilities", "POST /sessions/capabilities/full", "POST /sessions/playing/ping",
 		"POST /displaypreferences/{id}", "DELETE /videos/activeencodings")
 	user(s.handleSimilar, "GET /items/{itemid}/similar", "GET /shows/{itemid}/similar", "GET /movies/{itemid}/similar")
+	user(s.handleRecommendations, "GET /movies/recommendations")
 	user(answer(resultOf[itemDTO](nil)), "GET /items/{itemid}/intros", "GET /users/{userid}/items/{itemid}/intros",
 		"GET /items/suggestions", "GET /users/{userid}/suggestions", "GET /videos/{itemid}/additionalparts",
 		"GET /shows/upcoming", "GET /genres", "GET /persons", "GET /studios",
 		"GET /channels", "GET /livetv/channels", "GET /livetv/programs", "GET /livetv/programs/recommended")
 	user(answer([]struct{}{}), "GET /items/{itemid}/specialfeatures", "GET /users/{userid}/items/{itemid}/specialfeatures",
 		"GET /items/{itemid}/localtrailers", "GET /users/{userid}/items/{itemid}/localtrailers",
-		"GET /movies/recommendations", "GET /syncplay/list")
+		"GET /syncplay/list")
 	return mux
 }
 
