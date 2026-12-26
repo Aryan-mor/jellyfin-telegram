@@ -84,11 +84,15 @@ func TestPlaylistsAreBrowsed(t *testing.T) {
 		t.Errorf("view = %+v", view)
 	}
 	const all = "/Items?Recursive=true"
+	r.do(http.StatusOK, http.MethodPost, "/UserFavoriteItems/"+id, "")
 	for path, want := range map[string]string{
 		"/Items?ParentId=" + view.ID:                                      "empty, Weekend",
 		all + "&ParentId=" + view.ID:                                      "empty, Weekend",
 		all + "&IncludeItemTypes=Playlist":                                "empty, Weekend",
 		all + "&IncludeItemTypes=Playlist&SearchTerm=week":                "Weekend",
+		"/Items?SearchTerm=week":                                          "Weekend",
+		all + "&IsFavorite=true":                                          "Weekend",
+		all + "&IsFavorite=true&ExcludeItemTypes=Playlist":                "",
 		all + "&IncludeItemTypes=Movie":                                   "Arrival, The Matrix",
 		"/Items?Ids=" + id:                                                "Weekend",
 		"/Items?ParentId=" + id:                                           "The Matrix, Arrival",

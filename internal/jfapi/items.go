@@ -135,7 +135,7 @@ func candidates(q query, snap *snapshot, playlists *node) []*node {
 	parent := normalID(firstOf(q.get("parentid"), q.get("seasonid"), q.get("seriesid")))
 	if parent == "" {
 		if recursive {
-			if q.set("includeitemtypes")["playlist"] {
+			if include := q.set("includeitemtypes"); len(include) == 0 || include["playlist"] {
 				return append(snap.all(), playlists.Children...)
 			}
 			return snap.all()
