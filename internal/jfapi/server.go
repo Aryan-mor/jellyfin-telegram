@@ -68,6 +68,8 @@ type Server struct {
 	imageBase string
 	log       *slog.Logger
 	handler   http.Handler
+	// changeCheck is how often sockets look for library changes. Tests shorten it.
+	changeCheck time.Duration
 }
 
 // New returns a Server. Its id and the key of its item ids are made on the first start and then kept.
@@ -90,6 +92,8 @@ func New(ctx context.Context, o Options) (*Server, error) {
 		logins: &limiter{seen: map[string]failures{}, now: time.Now},
 		quick:  newQuickConnect(),
 		warmed: &warmed{last: map[string]int64{}},
+
+		changeCheck: changeCheck,
 	}
 	s.handler = s.routes()
 	return s, nil

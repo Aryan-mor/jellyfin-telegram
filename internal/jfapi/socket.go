@@ -23,8 +23,8 @@ type socketMessage struct {
 	Data any    `json:"Data,omitempty"`
 }
 
-// handleSocket keeps the connection apps open for live updates. Kino sends none yet, but an app
-// that cannot connect reports the server as unreachable or keeps trying.
+// handleSocket keeps the connection apps open for live updates and tells them when the library
+// changed. An app that cannot connect reports the server as unreachable or keeps trying.
 func (s *Server) handleSocket(w http.ResponseWriter, r *http.Request) {
 	// The token is the permission here and a browser never adds one by itself, so another origin
 	// gains nothing.
@@ -41,6 +41,7 @@ func (s *Server) handleSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	go pingUntilGone(ctx, cancel, conn)
+	go s.pushChanges(ctx, cancel, conn)
 	for {
 		_, raw, err := conn.Read(ctx)
 		if err != nil {

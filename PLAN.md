@@ -52,7 +52,7 @@ Left to do before calling phase 1 finished:
 - [x] Skip intro from the named chapters of MKV files. MP4 chapters are not read.
 - [x] Read the next episode ahead.
 - [x] Encrypted backup of `kino.db` in the library channel, and its restore.
-- [ ] Send library changes over `/socket`, which only keeps the connection alive today.
+- [x] Send library changes over `/socket`, checked every 30 seconds.
 - [ ] Archive embedded subtitles without a Jellyfin. This still runs only with an external one.
 - [ ] Stop writing `.strm` files when no external Jellyfin reads them. The catalog still uses their
       paths as names.
