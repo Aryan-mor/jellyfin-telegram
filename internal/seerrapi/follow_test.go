@@ -175,8 +175,8 @@ func TestARemovedEpisodeComesBackOnlyWhenAsked(t *testing.T) {
 		t.Error("the search may copy the removed episode")
 	}
 	app.do(http.StatusOK, http.MethodPost, fmt.Sprintf("/panel/requests/%d/again", r.ID), "", nil)
-	if r = f.next(); codes(r.Missing) != "1x2 1x3" || !slices.Equal(r.Asked, []int{1}) || r.Had[Episode{1, 2}] {
-		t.Errorf("get again searched for %q, asked %v", codes(r.Missing), r.Asked)
+	if r = f.next(); codes(r.Missing) != "1x2 1x3" || !slices.Equal(r.Asked, []int{1}) || codes(r.Back) != "1x2" || r.Had[Episode{1, 2}] {
+		t.Errorf("get again searched for %q, asked %v, back %q", codes(r.Missing), r.Asked, codes(r.Back))
 	}
 	app.do(http.StatusNotFound, http.MethodPost, "/panel/requests/99/again", "", nil)
 

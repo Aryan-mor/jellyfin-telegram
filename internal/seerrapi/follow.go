@@ -44,8 +44,17 @@ type Progress struct {
 	Aired time.Time
 	// Asked are the seasons a person just asked for. None means every one.
 	Asked []int
+	// Back are the Removed episodes among them.
+	Back []Episode
 
 	unaired bool
+}
+
+// back lists the removed episodes of the asked seasons. No seasons means all.
+func (r Request) back(asked []int) []Episode {
+	return slices.DeleteFunc(slices.Clone(r.Removed), func(e Episode) bool {
+		return len(asked) > 0 && !slices.Contains(asked, e.Season)
+	})
 }
 
 // listedSeason is a season as TMDB lists it. Episodes is only read for requested seasons.

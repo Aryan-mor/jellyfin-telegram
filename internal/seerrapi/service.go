@@ -135,9 +135,8 @@ func (s *Service) Create(ctx context.Context, n NewRequest) (Request, error) {
 		return Request{}, err
 	}
 	asked := numbersOf(want.Seasons)
-	how.again = how.again || slices.ContainsFunc(have.request.Removed, func(e Episode) bool {
-		return len(asked) == 0 || slices.Contains(asked, e.Season)
-	})
+	back := have.request.back(asked)
+	how.again = how.again || len(back) > 0
 	saved, fresh, err := s.store.save(ctx, want, how, func(seasons []Season) bool {
 		return have.follow.complete(have.title, seasons, s.today())
 	})
@@ -145,7 +144,7 @@ func (s *Service) Create(ctx context.Context, n NewRequest) (Request, error) {
 		return Request{}, fmt.Errorf("keep the request: %w", err)
 	}
 	if fresh {
-		saved.Asked = asked
+		saved.Asked, saved.Back = asked, back
 		s.start(ctx, saved)
 	}
 	return saved, nil
@@ -193,7 +192,7 @@ func (s *Service) start(ctx context.Context, r Request) {
 			now = r
 		}
 		if now.searched() {
-			now.Asked = r.Asked
+			now.Asked, now.Back = r.Asked, r.Back
 			s.fulfil(ctx, now)
 		}
 	}(context.WithoutCancel(ctx))
@@ -231,9 +230,16 @@ func (s *Service) Again(ctx context.Context, id int64, userID string) (Request, 
 
 // Decide approves or declines a request that waits for an administrator.
 func (s *Service) Decide(ctx context.Context, id int64, approve bool) (Request, error) {
+	requests, err := s.Requests(ctx)
+	if err != nil {
+		return Request{}, err
+	}
 	r, asked, changed, err := s.store.decide(ctx, id, approve)
 	if err == nil && approve && changed && r.Status == Pending {
 		r.Asked = asked
+		if i := slices.IndexFunc(requests, func(r Request) bool { return r.ID == id }); i >= 0 {
+			r.Back = requests[i].back(asked)
+		}
 		s.start(ctx, r)
 	}
 	return r, err

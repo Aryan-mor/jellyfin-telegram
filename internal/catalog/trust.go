@@ -149,10 +149,21 @@ func (c *Catalog) MarkSeenTag(ctx context.Context, tag, state string) error {
 	return err
 }
 
-// ForgetTag drops what is known about a tag and about every longer tag below it, such as the
-// language versions of an episode or the episodes of a season.
-func (c *Catalog) ForgetTag(ctx context.Context, tag string) error {
-	_, err := c.db.ExecContext(ctx, `DELETE FROM tgsearchseen WHERE tag=? OR substr(tag, 1, length(?)+1)=?||'_'`, tag, tag, tag)
+// SeenAt returns when the state of a searched tag was last stored. It is zero when it never was.
+func (c *Catalog) SeenAt(ctx context.Context, tag string) (time.Time, error) {
+	var at int64
+	err := c.db.QueryRowContext(ctx, `SELECT updated_unix FROM tgsearchseen WHERE tag=?`, tag).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	return time.Unix(at, 0), err
+}
+
+// ForgetTag drops what was stored until a moment about a tag and about every longer tag below it,
+// such as the language versions of an episode or the episodes of a season.
+func (c *Catalog) ForgetTag(ctx context.Context, tag string, until time.Time) error {
+	_, err := c.db.ExecContext(ctx, `DELETE FROM tgsearchseen WHERE updated_unix<=? AND (tag=? OR substr(tag, 1, length(?)+1)=?||'_')`,
+		until.Unix(), tag, tag, tag)
 	return err
 }
 

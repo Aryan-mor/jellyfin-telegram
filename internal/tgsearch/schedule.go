@@ -89,14 +89,26 @@ func (s *Service) noteSearched(ctx context.Context, q Query, o Outcome) {
 		rec.First, rec.Last = now, 0
 	}
 	rec.Digital = q.DigitalOut
-	if !q.Release.IsZero() {
-		rec.Released = q.Release.UTC().Unix()
-	}
+	rec.Released = releasedOf(rec, q)
 	s.writeSched(ctx, q, rec)
 }
 
+// releasedOf is the release to store. That of a series is its newest episode, and only moves on:
+// other lists know the same series by the day it started.
+func releasedOf(rec schedRec, q Query) int64 {
+	if q.Release.IsZero() {
+		return rec.Released
+	}
+	released := q.Release.UTC().Unix()
+	if !q.Movie {
+		released = max(released, rec.Released)
+	}
+	return released
+}
+
 // forgetSearch makes a title due now. The next search counts as its first. A file that was copied
-// before may be gone from the channel, so the channel is asked again.
+// before may be gone from the channel, so the channel is asked again. An episode that is still on its
+// way there is not copied twice.
 func (s *Service) forgetSearch(ctx context.Context, q Query) {
 	if q.Text() == "" {
 		return
@@ -104,12 +116,20 @@ func (s *Service) forgetSearch(ctx context.Context, q Query) {
 	if rec := s.loadSched(ctx, q); rec.Last != 0 {
 		s.writeSched(ctx, q, schedRec{Digital: rec.Digital, Released: rec.Released})
 	}
-	if q.Movie || len(q.Asked) == 0 {
-		s.forgetTag(ctx, q.Text())
+	if q.Movie {
+		s.forgetTag(ctx, q.Text(), s.now())
+		return
+	}
+	for _, e := range q.Back {
+		s.forgetTag(ctx, fmt.Sprintf("%s_%d_%d", q.Text(), e.Season, e.Number), s.now())
+	}
+	arrived := s.now().Add(-intakeTime)
+	if len(q.Asked) == 0 {
+		s.forgetTag(ctx, q.Text(), arrived)
 		return
 	}
 	for _, season := range q.Asked {
-		s.forgetTag(ctx, fmt.Sprintf("%s_%d", q.Text(), season))
+		s.forgetTag(ctx, fmt.Sprintf("%s_%d", q.Text(), season), arrived)
 	}
 }
 
@@ -137,8 +157,8 @@ func (s *Service) loadSched(ctx context.Context, q Query) schedRec {
 	if !q.Movie && rec.First != 0 && !q.Release.IsZero() && q.Release.UTC().Unix() > rec.Released {
 		rec.First, rec.Last, rec.Tries = s.now().UTC().Unix(), 0, 0
 	}
-	if !q.Release.IsZero() && rec.Released != q.Release.UTC().Unix() {
-		rec.Released = q.Release.UTC().Unix()
+	if released := releasedOf(rec, q); released != rec.Released {
+		rec.Released = released
 		changed = true
 	}
 	// A new digital release starts the short cadence again.

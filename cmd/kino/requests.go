@@ -53,6 +53,9 @@ func queryOf(r seerrapi.Request) tgsearch.Query {
 	for e := range r.Had {
 		q.Had[tgsearch.Episode{Season: e.Season, Number: e.Number}] = true
 	}
+	for _, e := range r.Back {
+		q.Back = append(q.Back, tgsearch.Episode{Season: e.Season, Number: e.Number})
+	}
 	return q
 }
 

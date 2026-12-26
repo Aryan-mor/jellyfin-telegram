@@ -218,7 +218,7 @@ func TestAskingAgainCopiesWhatLeftTheChannel(t *testing.T) {
 		s.pass(ctx)
 		s.markSeen(ctx, "#tm_tv_1396_1_1_en", catalog.SeenDone)
 		s.markSeen(ctx, "#tm_tv_1396_10_1", catalog.SeenDone)
-		now = now.Add(15 * time.Minute)
+		now = now.Add(intakeTime + time.Minute)
 		s.pass(ctx)
 		if len(tg.got) != 1 {
 			t.Fatalf("%s: copied %v without being asked", name, tg.got)
@@ -252,12 +252,70 @@ func TestACopyThatLeftTheChannelIsMissing(t *testing.T) {
 		q.Had = map[Episode]bool{}
 		s.Want = listWant{q}
 		s.markSeen(context.Background(), "#tm_tv_1396_1_1", catalog.SeenDone)
+		now = now.Add(intakeTime)
 		var last Outcome
 		s.Report = func(_ context.Context, _ Query, o Outcome) { last = o }
 		s.pass(context.Background())
 		if last != c.want || len(tg.got) != 0 {
 			t.Errorf("%s: outcome %v, copied %v", name, last, tg.got)
 		}
+	}
+}
+
+func TestACopyOnItsWayIsNotCopiedTwice(t *testing.T) {
+	ctx := context.Background()
+	store, err := catalog.Open(filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for name, kept := range map[string]Store{"in memory": nil, "stored": store} {
+		tg := &seriesTG{chainTG: chainTG{channel: episodes(1)}}
+		tg.ready = map[string]bool{"#tm_tv_1396_1_1": false}
+		now := time.Now()
+		s := seriesService(tg, &now)
+		s.Store = kept
+		q := show()
+		q.Had, q.Asked = map[Episode]bool{}, []int{1}
+		s.Want = listWant{q}
+		var last Outcome
+		s.Report = func(_ context.Context, _ Query, o Outcome) { last = o }
+		s.pass(ctx)
+		now = now.Add(15 * time.Minute)
+		s.pass(ctx)
+		if last != Have {
+			t.Errorf("%s: a copy that is not in the channel yet is reported as %v", name, last)
+		}
+		s.forgetSearch(ctx, q)
+		s.pass(ctx)
+		if len(tg.got) != 1 {
+			t.Errorf("%s: asking again copied %v", name, tg.got)
+		}
+		// It was in the library and somebody removed it, so it is not on its way.
+		q.Back = []Episode{{1, 1}}
+		s.forgetSearch(ctx, q)
+		s.pass(ctx)
+		if len(tg.got) != 2 {
+			t.Errorf("%s: a removed file did not come back: %v", name, tg.got)
+		}
+	}
+}
+
+func TestTheDayASeriesStartedDoesNotRestartItsSchedule(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+	s := seriesService(&seriesTG{}, &now)
+	newest, started := show(), show()
+	newest.Release, started.Release = now.AddDate(0, 0, -1), now.AddDate(-5, 0, 0)
+	s.noteSearched(ctx, newest, Missing)
+	for range 2 {
+		if !s.coolingDown(ctx, started) || !s.coolingDown(ctx, newest) {
+			t.Fatal("the series is due again though nothing came out")
+		}
+	}
+	s.noteSearched(ctx, started, Missing)
+	if !s.coolingDown(ctx, newest) {
+		t.Fatal("a search by the first day restarted the schedule")
 	}
 }
 
