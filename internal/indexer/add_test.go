@@ -2,8 +2,10 @@ package indexer
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -41,6 +43,49 @@ func TestAFileSentByHandPassesEveryFilter(t *testing.T) {
 	}
 	if len(all) != 1 || all[0].MessageID != 1 || !all[0].Kept || !r.exists(got.RelPath) {
 		t.Fatalf("library holds %+v", all)
+	}
+}
+
+func TestTheCountryRuleSparesWhatWasAskedForAndWhatIsThere(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	env := filepath.Join(t.TempDir(), ".env")
+	filter := func(line string) {
+		t.Helper()
+		if err := os.WriteFile(env, []byte(line+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	filter("")
+	r.idx.KeepListed = true
+	r.idx.SetCountryFilter(func(_ context.Context, id int, _ bool) ([]string, error) {
+		if id == 4 {
+			return nil, errors.New("TMDB could not be reached")
+		}
+		return []string{"IN"}, nil
+	}, env)
+	r.idx.SetRequested(func(_ context.Context, id int, _ bool) (bool, error) { return id == 3, nil })
+	r.src.video(1, "One.2001.mkv", "tmdb 1")
+	if _, err := r.idx.Sync(ctx, FullWindow); err != nil {
+		t.Fatal(err)
+	}
+	filter("AUTO_FILTER_EXCLUDE_COUNTRIES=IN")
+	r.src.video(2, "Two.2002.mkv", "tmdb 2")
+	r.src.video(3, "Three.2003.mkv", "tmdb 3")
+	r.src.video(4, "Four.2004.mkv", "tmdb 4")
+	if _, err := r.idx.Sync(ctx, FullWindow); err != nil {
+		t.Fatal(err)
+	}
+	all, err := r.cat.All(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []int
+	for _, f := range all {
+		ids = append(ids, f.MessageID)
+	}
+	if !slices.Equal(ids, []int{1, 3, 4}) {
+		t.Errorf("library holds %v", ids)
 	}
 }
 

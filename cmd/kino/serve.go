@@ -532,9 +532,12 @@ func run(ctx context.Context, cfg config.Config, envPath string, wizard *setup.W
 			places := &seerr.Places{Base: base, Key: key}
 			idx.SetCountryFilter(places.Codes, envPath)
 			keep := &seerr.Wanted{Base: base, Key: key, Root: seerrRoot}
-			idx.SetSeerrKeep(keep.Keep)
+			idx.SetRequested(keep.Keep)
 			seerrScanLib = seerrScan(base, key, log)
 		}
+	}
+	if own != nil {
+		own.applyCountryRule(idx, envPath)
 	}
 	if search.Scan != nil {
 		idx.OnStrm = func(ctx context.Context) { _ = search.Scan(ctx) }

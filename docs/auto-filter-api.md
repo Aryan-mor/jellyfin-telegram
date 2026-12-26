@@ -7,8 +7,14 @@ edited in the app (Sources, Auto-add filter) and in the setup wizard (Filter ste
 
 - Genre, language and network rules apply to titles added automatically from TMDB trending.
 - An excluded or not-included country is also left out when a film or series is indexed into the
-  library. That uses the origin country and the production countries from Seerr.
-- Seerr requests are still searched. A requested title from an excluded country is not indexed.
+  library. That uses the origin country and the production countries from TMDB, or from Seerr when an
+  external Jellyfin runs with it.
+- A title somebody requested is still searched and indexed, whatever its country. A declined request
+  does not count.
+- Without an external Jellyfin the country rule applies to new files only. Titles that were in the
+  library before their country was excluded stay there. With Seerr they are removed. The files stay
+  in the channel either way.
+- When TMDB cannot be asked, the file is let in.
 - Direct files and News channels are copied before the title is identified. The country check
   happens at index time, once a TMDB id is known. A file with no TMDB id is not checked.
 
