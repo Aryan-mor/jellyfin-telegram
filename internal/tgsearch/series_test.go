@@ -2,6 +2,7 @@ package tgsearch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -15,10 +16,16 @@ import (
 type seriesTG struct {
 	chainTG
 	copyErr, readyErr error
+	broken            int64 // a channel that cannot be searched
+	bad               int   // a post that cannot be copied
+	badTries          int
 }
 
 // SearchChannel honours limit, like Telegram.
-func (f *seriesTG) SearchChannel(_ context.Context, _ tguser.SourceRef, _ string, limit int) ([]tguser.SearchHit, error) {
+func (f *seriesTG) SearchChannel(_ context.Context, ref tguser.SourceRef, _ string, limit int) ([]tguser.SearchHit, error) {
+	if ref.ChannelID == f.broken {
+		return nil, errors.New("CHANNEL_PRIVATE")
+	}
 	return f.channel[:min(limit, len(f.channel))], nil
 }
 
@@ -32,6 +39,10 @@ func (f *seriesTG) InReady(ctx context.Context, tag string) (bool, error) {
 func (f *seriesTG) Copy(ctx context.Context, ref tguser.SourceRef, ids []int) error {
 	if f.copyErr != nil {
 		return f.copyErr
+	}
+	if ids[0] == f.bad {
+		f.badTries++
+		return errors.New("MESSAGE_ID_INVALID")
 	}
 	return f.chainTG.Copy(ctx, ref, ids)
 }
@@ -115,7 +126,7 @@ func TestAFloodWaitBacksOffWithoutUsingATry(t *testing.T) {
 		now := time.Now()
 		s := seriesService(tg, &now)
 		s.pass(context.Background())
-		if _, tries := s.seenState(context.Background(), "#tm_tv_1396_1_1"); tries != 0 || !s.backoffTil.After(now) {
+		if _, tries := s.seenState(context.Background(), "hit:0:1"); tries != 0 || !s.backoffTil.After(now) {
 			t.Fatalf("%s: tries %d, backoff until %v", name, tries, s.backoffTil)
 		}
 	}
@@ -129,5 +140,38 @@ func TestAFillingSeriesGoesBehindOtherRequests(t *testing.T) {
 	s.order(ctx, queries)
 	if queries[0].TMDB != 603 || queries[1].TMDB != 1396 || queries[2].TMDB != 604 {
 		t.Fatal(queries)
+	}
+}
+
+func TestAnUnreadableChannelDoesNotEndASeriesSearch(t *testing.T) {
+	tg := &seriesTG{chainTG: chainTG{channel: episodes(1)}, broken: 7}
+	now := time.Now()
+	s := seriesService(tg, &now)
+	s.Lists = memLists{sources: []catalog.Source{{ID: 1, ChannelID: 7, Enabled: true}, {ID: 2, ChannelID: 42, Enabled: true}}}
+	var last Outcome
+	s.Report = func(_ context.Context, _ Query, o Outcome) { last = o }
+	s.pass(context.Background())
+	if len(tg.got) != 1 || last != Copied {
+		t.Fatalf("copied %v, outcome %v", tg.got, last)
+	}
+}
+
+func TestAFailingPostDoesNotBlockItsEpisode(t *testing.T) {
+	bad := episodes(1)[0]
+	bad.MessageID = 9
+	tg := &seriesTG{chainTG: chainTG{channel: []tguser.SearchHit{bad}}, bad: 9}
+	now := time.Now()
+	s := seriesService(tg, &now)
+	for range 5 {
+		s.pass(context.Background())
+		now = now.Add(7 * 24 * time.Hour)
+	}
+	if tg.badTries != 3 {
+		t.Fatalf("tried the failing post %d times", tg.badTries)
+	}
+	tg.channel = append(tg.channel, episodes(1)...)
+	s.pass(context.Background())
+	if fmt.Sprint(tg.got) != "[1]" {
+		t.Fatalf("copied %v", tg.got)
 	}
 }

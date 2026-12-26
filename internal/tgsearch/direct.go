@@ -2,6 +2,7 @@ package tgsearch
 
 import (
 	"context"
+	"slices"
 	"sort"
 
 	"github.com/Aryan-mor/kino/internal/catalog"
@@ -48,6 +49,8 @@ func (s *Service) searchDirect(ctx context.Context, q Query, searches, copied *i
 	}
 	// A series goes on past episodes it holds, and says so only when nothing new turned up.
 	held, before := false, *copied
+	// Several search texts return the same post. It is tried once.
+	looked := map[string]bool{}
 	used := 0
 	for _, src := range channels {
 		if used >= channelBudget || *copied >= 3 {
@@ -64,10 +67,24 @@ func (s *Service) searchDirect(ctx context.Context, q Query, searches, copied *i
 			used++
 			hits, err := finder.SearchChannel(ctx, ref, text, limit)
 			if err != nil {
-				s.searchFailed(err)
-				return found, true, false
+				// One unreadable channel must not end a series search. An outage also fails the
+				// hashtag step, which stops the pass there.
+				flood := s.flooded(err)
+				if flood || q.Movie || ctx.Err() != nil {
+					if !flood {
+						s.searchFailed(err)
+					}
+					return found, true, false
+				}
+				s.warn("search direct channel", err)
+				break
 			}
 			found += len(hits)
+			hits = slices.DeleteFunc(slices.Clone(hits), func(h tguser.SearchHit) bool {
+				old := looked[hitKey(h)]
+				looked[hitKey(h)] = true
+				return old
+			})
 			switch s.takeFile(ctx, q, hits, copied) {
 			case takeCopied:
 				if q.Movie || *copied >= 3 {
@@ -137,7 +154,7 @@ func (s *Service) takeFile(ctx context.Context, q Query, hits []tguser.SearchHit
 				continue
 			}
 		}
-		st, tries := s.seenState(ctx, tag)
+		st, _ := s.seenState(ctx, tag)
 		held := st == catalog.SeenDone
 		if !held {
 			ready, err := s.TG.InReady(ctx, tag)
@@ -159,7 +176,7 @@ func (s *Service) takeFile(ctx context.Context, q Query, hits []tguser.SearchHit
 			}
 			continue
 		}
-		if !q.Movie && st == catalog.SeenTried && tries >= maxTries {
+		if !q.Movie && s.gaveUp(ctx, hit, maxTries) {
 			continue
 		}
 		if ok, reason := checkFile(q, hit, hit.Duration, s.Verify); !ok {
@@ -174,7 +191,7 @@ func (s *Service) takeFile(ctx context.Context, q Query, hits []tguser.SearchHit
 				return takeStop
 			}
 			s.warn("copy "+tag, err)
-			s.markSeen(ctx, tag, catalog.SeenTried)
+			s.markSeen(ctx, hitKey(hit), catalog.SeenTried)
 			continue
 		}
 		s.markSeen(ctx, tag, catalog.SeenDone)

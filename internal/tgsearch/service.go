@@ -587,7 +587,7 @@ func (s *Service) handle(ctx context.Context, q Query, hits []tguser.SearchHit, 
 		if !ok {
 			return true
 		}
-		if st, n := s.seenState(ctx, tag); st == catalog.SeenDone || (st == catalog.SeenTried && n >= lim.MaxCopyTries) {
+		if st, _ := s.seenState(ctx, tag); st == catalog.SeenDone {
 			skip[tag] = true
 			continue
 		}
@@ -622,7 +622,7 @@ func (s *Service) handle(ctx context.Context, q Query, hits []tguser.SearchHit, 
 				return false
 			}
 			s.warn("copy "+tag, err)
-			s.markSeen(ctx, tag, catalog.SeenTried)
+			s.markSeen(ctx, hitKey(hit), catalog.SeenTried)
 			rejected[hitKey(hit)] = true
 			continue
 		}
@@ -646,7 +646,7 @@ func (s *Service) choose(ctx context.Context, q Query, hits []tguser.SearchHit, 
 		if rejected[hitKey(h)] || s.getTrust(catalog.TrustChannel, channelKey(h.ChannelID)).Denied {
 			continue
 		}
-		if st, _ := s.seenState(ctx, hitKey(h)); st == catalog.SeenReject {
+		if st, _ := s.seenState(ctx, hitKey(h)); st == catalog.SeenReject || s.gaveUp(ctx, h, s.Limits.withDefaults().MaxCopyTries) {
 			continue
 		}
 		if id := signerOf(h); id != "" && s.getTrust(catalog.TrustKey, id).Denied {
@@ -661,6 +661,13 @@ func (s *Service) choose(ctx context.Context, q Query, hits []tguser.SearchHit, 
 		}
 		return score
 	})
+}
+
+// gaveUp reports that copying this one post failed too often. Other posts of the same film or
+// episode are still tried.
+func (s *Service) gaveUp(ctx context.Context, h tguser.SearchHit, maxTries int) bool {
+	st, n := s.seenState(ctx, hitKey(h))
+	return st == catalog.SeenTried && n >= maxTries
 }
 
 // signerOf is the key id of an authentic signature in the caption, or "".
