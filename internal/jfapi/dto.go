@@ -83,11 +83,12 @@ type nameID struct {
 	ID   string `json:"Id"`
 }
 
-// personDTO is someone's part in a title. It names no picture, because nothing serves one yet.
+// personDTO is someone's part in a title.
 type personDTO struct {
 	nameID
-	Role string `json:"Role,omitempty"`
-	Type string `json:"Type"`
+	Role     string `json:"Role,omitempty"`
+	Type     string `json:"Type"`
+	ImageTag string `json:"PrimaryImageTag,omitempty"`
 }
 
 // userData is what one user did with an item. For a series or season it sums its episodes up.
@@ -259,10 +260,10 @@ func (s *Server) item(n *node, plays map[string]PlayState) itemDTO {
 	}
 	for _, g := range f.genres {
 		d.Genres = append(d.Genres, g)
-		d.GenreItems = append(d.GenreItems, nameID{g, s.lib.id("genre:" + strings.ToLower(g))})
+		d.GenreItems = append(d.GenreItems, nameID{g, s.facetID(facetGenre, g)})
 	}
 	for _, studio := range f.studios {
-		d.Studios = append(d.Studios, nameID{studio, s.lib.id("studio:" + strings.ToLower(studio))})
+		d.Studios = append(d.Studios, nameID{studio, s.facetID(facetStudio, studio)})
 	}
 	if n.Parent != nil {
 		d.ParentID = n.Parent.ID
@@ -288,7 +289,7 @@ func (s *Server) people(n *node) []personDTO {
 	out := []personDTO{}
 	if title := s.details.get(n).Title; title != nil {
 		for _, c := range title.People {
-			out = append(out, personDTO{nameID{c.Name, s.lib.id("person:" + itoa(c.ID))}, c.Role, c.Job})
+			out = append(out, personDTO{nameID{c.Name, s.facetID(facetPerson, itoa(c.ID))}, c.Role, c.Job, portraitOf(c).tag()})
 		}
 	}
 	return out

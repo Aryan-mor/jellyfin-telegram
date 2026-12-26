@@ -99,7 +99,7 @@ func (s *Server) handleItems(w http.ResponseWriter, r *http.Request) {
 	q := queryOf(r)
 	nodes := s.filter(q, s.candidates(q, snap), plays)
 	s.sort(q, nodes, plays)
-	s.writePage(w, r, nodes)
+	s.writePage(w, r, s.withFacets(q, snap, nodes))
 }
 
 // candidates are the items a query looks at, before its filters.
@@ -306,6 +306,10 @@ func lastPlayed(n *node, plays map[string]PlayState) time.Time {
 }
 
 func (s *Server) handleItem(w http.ResponseWriter, r *http.Request) {
+	if f := s.facetAt(r); f != nil {
+		writeJSON(w, s.facetItem(f))
+		return
+	}
 	n, ok := s.node(w, r)
 	if !ok {
 		return

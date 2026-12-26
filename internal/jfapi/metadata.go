@@ -63,6 +63,7 @@ type details struct {
 
 	mu      sync.RWMutex
 	records map[string]record
+	saves   int
 }
 
 func loadDetails(ctx context.Context, store *Store, source Metadata, log *slog.Logger) (*details, error) {
@@ -196,6 +197,14 @@ func (d *details) save(ctx context.Context, key string, r record) error {
 	}
 	d.mu.Lock()
 	d.records[key] = r
+	d.saves++
 	d.mu.Unlock()
 	return nil
+}
+
+// revision changes whenever a record does.
+func (d *details) revision() int {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.saves
 }
