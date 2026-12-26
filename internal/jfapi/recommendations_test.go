@@ -113,3 +113,77 @@ func TestRecommendations(t *testing.T) {
 	}
 	r.wantRows("", "")
 }
+
+// credit names the people of a film added with addFilm.
+func (r *rig) credit(message int, people ...tmdb.Credit) {
+	r.Helper()
+	n := r.node(message)
+	have := r.server.details.get(n)
+	title := *have.Title
+	title.People = people
+	if err := r.server.details.save(r.Context(), n.Key, record{ID: have.ID, Title: &title}); err != nil {
+		r.Fatal(err)
+	}
+}
+
+func TestRecommendationsByPeople(t *testing.T) {
+	r := newRig(t)
+	person := func(id int, name, job string) tmdb.Credit { return tmdb.Credit{ID: id, Name: name, Job: job} }
+	keanu, lana := person(6384, "Keanu Reeves", tmdb.JobActor), person(9340, "Lana Wachowski", tmdb.JobDirector)
+	// None of these shares a genre with The Matrix, so only people lead to them.
+	r.addFilm(heat, 1, "Speed", 7, "Comedy")
+	r.addFilm(solaris, 2, "Constantine", 8, "Drama")
+	r.addFilm(amelie, 3, "Bound", 7, "Mystery")
+	r.addFilm(clue, 4, "Cloud Atlas", 9, "Mystery")
+	r.credit(heat, keanu)
+	r.credit(solaris, person(1, "Someone", tmdb.JobActor), keanu)
+	r.credit(amelie, lana)
+	// She only wrote this one, so it is not a film by the same director.
+	r.credit(clue, person(9340, "Lana Wachowski", tmdb.JobWriter))
+	now := time.Now()
+
+	r.setPlay(matrixHD, PlayState{Favorite: true})
+	r.wantRows("", "")
+	r.setPlay(matrixHD, PlayState{Played: true, LastPlayed: now})
+	const director, actor = "HasDirectorFromRecentlyPlayed/Lana Wachowski: Bound", "HasActorFromRecentlyPlayed/Keanu Reeves: "
+	r.wantRows("", director+"; "+actor+"Constantine, Speed")
+	r.wantRows("?itemLimit=1", director+"; "+actor+"Constantine")
+	r.wantRows("?categoryLimit=1", director)
+
+	var rows []recommendation
+	r.get("/Movies/Recommendations", &rows)
+	if people := r.item(r.id(matrixHD)).People; rows[1].CategoryID != people[0].ID {
+		t.Errorf("the actor row has the id %q", rows[1].CategoryID)
+	}
+
+	// A second copy is not listed, and a watched film is left out.
+	r.addFilm(clueCopy, 2, "Constantine", 8, "Drama")
+	r.credit(clueCopy, keanu)
+	r.wantRows("", director+"; "+actor+"Constantine, Speed")
+	r.setPlay(heat, PlayState{Played: true, LastPlayed: now.Add(-time.Hour)})
+	r.wantRows("", director+"; "+actor+"Constantine")
+
+	// The kinds of rows take turns, and a film the first row shows is not in a later one.
+	r.addFilm(clueCopy+1, 5, "John Wick", 7, "Action")
+	r.credit(clueCopy+1, keanu)
+	r.wantRows("", "SimilarToRecentlyPlayed/The Matrix: John Wick; "+director+"; "+actor+"Constantine")
+}
+
+func TestOnlyLeadActorsStartRows(t *testing.T) {
+	r := newRig(t)
+	r.addFilm(heat, 1, "Heat", 9, "Action")
+	r.addFilm(solaris, 2, "Solaris", 7, "Drama")
+	var cast []tmdb.Credit
+	for i := range maxPeoplePerFilm + 1 {
+		cast = append(cast, tmdb.Credit{ID: i + 1, Name: fmt.Sprint("Actor ", i+1), Job: tmdb.JobActor})
+	}
+	r.credit(heat, cast...)
+	r.credit(solaris, cast[maxPeoplePerFilm])
+	r.setPlay(heat, PlayState{Played: true, LastPlayed: time.Now()})
+	r.wantRows("", "SimilarToRecentlyPlayed/Heat: The Matrix")
+	r.credit(solaris, cast[maxPeoplePerFilm-1])
+	r.wantRows("", "SimilarToRecentlyPlayed/Heat: The Matrix; HasActorFromRecentlyPlayed/Actor 3: Solaris")
+	// Someone who also directed the film, but no other, still gets the row as an actor.
+	r.credit(heat, append(cast, tmdb.Credit{ID: 3, Name: "Actor 3", Job: tmdb.JobDirector})...)
+	r.wantRows("", "SimilarToRecentlyPlayed/Heat: The Matrix; HasActorFromRecentlyPlayed/Actor 3: Solaris")
+}

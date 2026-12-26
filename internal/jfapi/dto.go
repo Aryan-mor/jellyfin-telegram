@@ -287,13 +287,18 @@ func (s *Server) item(n *node, plays map[string]PlayState) itemDTO {
 	return d
 }
 
-// people are the cast and crew of a film or series.
+// credits are the cast and crew of a film or series, as TMDB gave them.
+func (s *Server) credits(n *node) []tmdb.Credit {
+	if title := s.details.get(n).Title; title != nil {
+		return title.People
+	}
+	return nil
+}
+
 func (s *Server) people(n *node) []personDTO {
 	out := []personDTO{}
-	if title := s.details.get(n).Title; title != nil {
-		for _, c := range title.People {
-			out = append(out, personDTO{nameID{c.Name, s.facetID(facetPerson, itoa(c.ID))}, c.Role, c.Job, portraitOf(c).tag()})
-		}
+	for _, c := range s.credits(n) {
+		out = append(out, personDTO{nameID{c.Name, s.facetID(facetPerson, itoa(c.ID))}, c.Role, c.Job, portraitOf(c).tag()})
 	}
 	return out
 }
