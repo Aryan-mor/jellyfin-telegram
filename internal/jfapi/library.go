@@ -17,6 +17,7 @@ import (
 
 	"github.com/Aryan-mor/kino/internal/media"
 	"github.com/Aryan-mor/kino/internal/naming"
+	"github.com/Aryan-mor/kino/internal/tmdb"
 )
 
 // libraryTTL is how long a reading of the catalog is used. New files show up after at most this.
@@ -32,6 +33,7 @@ const (
 	kindVideo    = "Video"
 	kindPhoto    = "Photo"
 	kindPlaylist = "Playlist"
+	kindBoxSet   = "BoxSet"
 )
 
 var (
@@ -67,6 +69,9 @@ type node struct {
 	Parent   *node
 	Children []*node
 	Files    []version // best picture first
+
+	Deletable bool            // by the viewer
+	Art       tmdb.Collection // pictures of a TMDB collection
 }
 
 func (n *node) folder() bool { return len(n.Files) == 0 }
@@ -138,6 +143,17 @@ func (s *snapshot) all() []*node {
 	var out []*node
 	for _, v := range s.views {
 		out = append(out, v.below()...)
+	}
+	return out
+}
+
+// present returns the items that are in the library, in the order of their ids.
+func (s *snapshot) present(ids []string) []*node {
+	var out []*node
+	for _, id := range ids {
+		if n := s.byID[id]; n != nil {
+			out = append(out, n)
+		}
 	}
 	return out
 }

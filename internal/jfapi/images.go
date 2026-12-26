@@ -76,6 +76,10 @@ func (s *Server) primaryImage(n *node) picture {
 		return picture{}
 	case n.Kind == kindPhoto:
 		return picture{photo: &n.Files[0].File}
+	case n.Art.Poster != "":
+		return picture{tmdb: n.Art.Poster, sizes: posterSizes}
+	case n.Kind == kindBoxSet && len(n.Children) > 0:
+		return s.primaryImage(n.Children[0])
 	case f.poster != "":
 		return picture{tmdb: f.poster, sizes: posterSizes}
 	case f.still != "":
@@ -87,8 +91,11 @@ func (s *Server) primaryImage(n *node) picture {
 }
 
 func (s *Server) backdropImage(n *node) picture {
-	if f := s.facts(n); f.backdrop != "" {
-		return picture{tmdb: f.backdrop, sizes: backdropSizes}
+	if backdrop := firstOf(n.Art.Backdrop, s.facts(n).backdrop); backdrop != "" {
+		return picture{tmdb: backdrop, sizes: backdropSizes}
+	}
+	if n.Kind == kindBoxSet && len(n.Children) > 0 {
+		return s.backdropImage(n.Children[0])
 	}
 	return picture{}
 }
