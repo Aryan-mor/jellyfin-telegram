@@ -313,6 +313,12 @@ func (r Request) searched() bool {
 	return r.ID != 0 && r.Status != Available && r.Approval == "" && !r.unaired
 }
 
+// Wants reports whether somebody asked for a title. A declined request does not count. One that is
+// already in the library does, because more episodes of a series may follow.
+func (s *Service) Wants(ctx context.Context, tmdb int, series bool) (bool, error) {
+	return s.store.wants(ctx, mediaKey{typeOf(series), tmdb})
+}
+
 // SetStatus records how far the search for a title is. A title that is in the library stays available.
 func (s *Service) SetStatus(ctx context.Context, kind MediaType, id int, status Status, message string) error {
 	return s.store.setStatus(ctx, mediaKey{kind, id}, status, message)

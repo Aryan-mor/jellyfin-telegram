@@ -15,6 +15,7 @@ import (
 	"github.com/Aryan-mor/kino/internal/discovery"
 	"github.com/Aryan-mor/kino/internal/extsubs"
 	"github.com/Aryan-mor/kino/internal/gateway"
+	"github.com/Aryan-mor/kino/internal/indexer"
 	"github.com/Aryan-mor/kino/internal/jfapi"
 	"github.com/Aryan-mor/kino/internal/library"
 	"github.com/Aryan-mor/kino/internal/managed"
@@ -59,6 +60,8 @@ type builtin struct {
 	// queue holds what people ask for, and asked hands it to the Telegram search.
 	queue *seerrapi.Service
 	asked *requestQueue
+	// titles is nil without a TMDB key.
+	titles *tmdb.Client
 }
 
 func builtinCredentialsFile(cfg config.Config) string {
@@ -105,6 +108,7 @@ func (b *builtin) start(ctx context.Context, cfg config.Config, cat, homeCat *ca
 	}
 	requests := seerrapi.Options{Accounts: b.store, Log: log}
 	titles := titleLookup(cfg)
+	b.titles = titles
 	if titles != nil {
 		options.Metadata, requests.Titles = titles, titles
 	} else {
@@ -163,6 +167,18 @@ func titleLookup(cfg config.Config) *tmdb.Client {
 		return nil
 	}
 	return tmdb.New(key)
+}
+
+// applyCountryRule keeps new files from excluded countries out of the library, unless somebody asked
+// for the title. What is in the library stays: until this rule existed here, an excluded country only
+// changed what was added from trending, and nobody expects an update to remove films.
+func (b *builtin) applyCountryRule(idx *indexer.Indexer, envPath string) {
+	if b.titles == nil {
+		return
+	}
+	idx.KeepListed = true
+	idx.SetCountryFilter((&tmdb.Places{Client: b.titles}).Codes, envPath)
+	idx.SetRequested(b.queue.Wants)
 }
 
 // answerSearches lets apps on the home network find this server by themselves.

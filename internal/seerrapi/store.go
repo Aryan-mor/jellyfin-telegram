@@ -401,6 +401,13 @@ func (s *store) describe(ctx context.Context, r Request) error {
 	return err
 }
 
+func (s *store) wants(ctx context.Context, key mediaKey) (bool, error) {
+	var found bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE media_type=? AND tmdb_id=?
+		AND id NOT IN (SELECT request_id FROM request_approvals WHERE state='declined'))`, key.kind, key.tmdb).Scan(&found)
+	return found, err
+}
+
 func (s *store) delete(ctx context.Context, id int64) error {
 	for _, table := range []string{"request_approvals", "request_follows", "request_episodes"} {
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM `+table+` WHERE request_id=?`, id); err != nil {
