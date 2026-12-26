@@ -31,3 +31,9 @@ To try a change:
 The log is `.dev\data\kino.log`. A git worktree has its own `.dev`, and only one dev service can use port 8100 at a time.
 
 The installed copy gets a change through a GitHub release, never from a local build.
+
+## Finding code
+
+If `graphify-out/graph.json` exists, ask the graph before you grep or read many files:
+`graphify query "<question>"`, `graphify explain "<name>"`, `graphify path "<a>" "<b>"`.
+After changing code, run `graphify update .`.

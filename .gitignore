@@ -23,7 +23,8 @@ panel.code
 /desktop/release/
 
 # Local tool settings
-.claude/
+.claude/*
+!.claude/settings.json
 
 # OS and editor files
 .DS_Store
@@ -37,3 +38,6 @@ Thumbs.db
 
 # Backups the build leaves next to the binary
 *.exe~
+
+# backups of files the graphify installer edits
+*.graphify-bak
