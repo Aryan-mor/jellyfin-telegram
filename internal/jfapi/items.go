@@ -28,20 +28,25 @@ func page[T any](q query, all []T) (part []T, start int) {
 
 // writePage answers with one page of nodes.
 func (s *Server) writePage(w http.ResponseWriter, r *http.Request, nodes []*node) {
-	q := queryOf(r)
-	part, start := page(q, nodes)
-	items, err := s.items(r.Context(), viewer(r), part)
+	part, start := page(queryOf(r), nodes)
+	items, err := s.listed(r, part)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	if fields := q.set("fields"); fields["mediasources"] || fields["mediastreams"] {
-		if err := s.addSources(r, items, part); err != nil {
-			s.fail(w, err)
-			return
-		}
-	}
 	writeJSON(w, queryResult[itemDTO]{Items: items, TotalRecordCount: len(nodes), StartIndex: start})
+}
+
+// listed draws nodes for the viewer, with their files when the request asks for them.
+func (s *Server) listed(r *http.Request, nodes []*node) ([]itemDTO, error) {
+	items, err := s.items(r.Context(), viewer(r), nodes)
+	if err != nil {
+		return nil, err
+	}
+	if fields := queryOf(r).set("fields"); fields["mediasources"] || fields["mediastreams"] {
+		err = s.addSources(r, items, nodes)
+	}
+	return items, err
 }
 
 // addSources lists the files of each item. The subtitles beside them are left out of lists, because
