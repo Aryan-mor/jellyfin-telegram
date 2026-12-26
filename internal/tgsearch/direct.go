@@ -156,6 +156,18 @@ func (s *Service) takeFile(ctx context.Context, q Query, hits []tguser.SearchHit
 		}
 		st, _ := s.seenState(ctx, tag)
 		held := st == catalog.SeenDone
+		if held && q.Had != nil {
+			// The library lacks it, so an earlier copy may have left the channel. Only a person who
+			// asks again brings it back.
+			ready, err := s.TG.InReady(ctx, tag)
+			if err != nil {
+				s.searchFailed(err)
+				return takeStop
+			}
+			if !ready {
+				continue
+			}
+		}
 		if !held {
 			ready, err := s.TG.InReady(ctx, tag)
 			if err != nil {

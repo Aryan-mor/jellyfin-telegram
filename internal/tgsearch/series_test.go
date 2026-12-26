@@ -239,6 +239,28 @@ func TestAskingAgainCopiesWhatLeftTheChannel(t *testing.T) {
 	}
 }
 
+func TestACopyThatLeftTheChannelIsMissing(t *testing.T) {
+	for name, c := range map[string]struct {
+		ready bool
+		want  Outcome
+	}{"still there": {true, Have}, "removed": {false, Missing}} {
+		tg := &seriesTG{chainTG: chainTG{channel: episodes(1)}}
+		tg.ready = map[string]bool{"#tm_tv_1396_1_1": c.ready}
+		now := time.Now()
+		s := seriesService(tg, &now)
+		q := show()
+		q.Had = map[Episode]bool{}
+		s.Want = listWant{q}
+		s.markSeen(context.Background(), "#tm_tv_1396_1_1", catalog.SeenDone)
+		var last Outcome
+		s.Report = func(_ context.Context, _ Query, o Outcome) { last = o }
+		s.pass(context.Background())
+		if last != c.want || len(tg.got) != 0 {
+			t.Errorf("%s: outcome %v, copied %v", name, last, tg.got)
+		}
+	}
+}
+
 func TestANewEpisodeIsSearchedSoon(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)

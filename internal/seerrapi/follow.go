@@ -361,7 +361,9 @@ func (s *Service) checkDue(ctx context.Context) error {
 	now := s.store.now()
 	for _, r := range requests {
 		f := follows[r.ID]
-		if r.Type != TV || r.Approval != "" || (f != nil && now.Sub(f.checked) < checkEvery) {
+		// Seasons of the library that wait for approval look available. A new episode has to show that.
+		undecided := r.Status == Waiting || r.Status == Declined
+		if r.Type != TV || undecided || (f != nil && now.Sub(f.checked) < checkEvery) {
 			continue
 		}
 		if err := s.check(ctx, r, f); err != nil {

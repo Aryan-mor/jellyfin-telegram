@@ -114,8 +114,10 @@ const Episodes = ({ text }: { text: string }) => (
 const AgainButton = ({ id, title, status, gone, missing }: MediaRequest) => {
   const refresh = useRefreshRequests();
   const { busy, start } = useAction<"again">();
-  const isDecided = status !== "waiting" && status !== "declined";
-  if (!isDecided || (!gone && (missing.length === 0 || status === "pending"))) {
+  const isOpen = status !== "waiting" && status !== "declined";
+  // A search that still runs must not start over, or it copies what it just copied.
+  const failed = status === "failed" && missing.length > 0;
+  if (!isOpen || !(gone || failed)) {
     return null;
   }
   return (

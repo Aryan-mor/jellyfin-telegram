@@ -413,3 +413,23 @@ func TestPanelSeasons(t *testing.T) {
 	}
 	app.do(http.StatusNotFound, http.MethodGet, "/panel/shows/1/seasons", "", nil)
 }
+
+func TestSeasonsOfTheLibraryThatWaitAreStillFollowed(t *testing.T) {
+	for name, first := range map[string]string{"asked by a guest alone": "", "added by a guest": adminName} {
+		f := newFollowRig(t)
+		f.lists([]string{"2025-01-01"}, []string{"2025-02-01"})
+		f.arrives(1, 1)
+		f.arrives(2, 1)
+		f.anonymous().do(http.StatusOK, http.MethodPost, "/panel/requests/approval", `{"required":true}`, nil)
+		if first != "" {
+			f.signIn(first).request(`{"mediaType":"tv","mediaId":700,"seasons":[1]}`)
+		}
+		f.signIn(memberName).request(`{"mediaType":"tv","mediaId":700,"seasons":[1,2]}`)
+		f.refresh()
+		f.want(name, Available, "", "")
+		f.lists([]string{"2025-01-01", "2026-03-11"}, []string{"2025-02-01"})
+		f.tomorrow()
+		f.refresh()
+		f.want(name+", a day later", Waiting, "1x2", "")
+	}
+}
