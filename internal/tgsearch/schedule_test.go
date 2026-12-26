@@ -53,7 +53,7 @@ func TestDigitalFlipSearchesAgain(t *testing.T) {
 	now := time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC)
 	q := Query{TMDB: 7, Movie: true}
 	s := &Service{Store: cat, Now: func() time.Time { return now }}
-	s.noteSearched(ctx, q)
+	s.noteSearched(ctx, q, Missing)
 	now = now.Add(2 * time.Hour)
 	if !s.coolingDown(ctx, q) {
 		t.Fatal("day 0 should wait 6 hours")
@@ -63,7 +63,7 @@ func TestDigitalFlipSearchesAgain(t *testing.T) {
 	if s.coolingDown(ctx, q) {
 		t.Fatal("a new digital release should be searched now")
 	}
-	s.noteSearched(ctx, q)
+	s.noteSearched(ctx, q, Missing)
 	now = now.Add(time.Hour)
 	if !s.coolingDown(ctx, q) {
 		t.Fatal("the short cadence should apply after the reset")

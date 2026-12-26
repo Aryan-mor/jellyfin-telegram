@@ -384,9 +384,7 @@ func (s *Service) searchAll(ctx context.Context, queries []Query) []string {
 		return nil
 	}
 	s.loadTrust(ctx)
-	sort.SliceStable(queries, func(i, j int) bool {
-		return queries[i].Request && !queries[j].Request
-	})
+	s.order(ctx, queries)
 	copied, searches := 0, 0
 	var handled []string
 	for _, q := range queries {
@@ -399,7 +397,7 @@ func (s *Service) searchAll(ctx context.Context, queries []Query) []string {
 		s.report(ctx, q, Searching)
 		outcome, notes := s.searchOne(ctx, q, &searches, &copied)
 		if outcome != Stopped {
-			s.noteSearched(ctx, q)
+			s.noteSearched(ctx, q, outcome)
 			handled = append(handled, q.Text())
 		}
 		s.logSteps(ctx, q, notes)
@@ -409,6 +407,23 @@ func (s *Service) searchAll(ctx context.Context, queries []Query) []string {
 		}
 	}
 	return handled
+}
+
+// order puts requests first. A series in the middle of filling goes behind its peers, so it does
+// not take the copy cap of every pass from them.
+func (s *Service) order(ctx context.Context, queries []Query) {
+	rank := make(map[string]int, len(queries))
+	for _, q := range queries {
+		r := 0
+		if rec := s.readSched(ctx, q); !q.Movie && rec.First != 0 && rec.Last == 0 {
+			r = 1
+		}
+		if !q.Request {
+			r += 2
+		}
+		rank[q.Text()] = r
+	}
+	sort.SliceStable(queries, func(i, j int) bool { return rank[queries[i].Text()] < rank[queries[j].Text()] })
 }
 
 // Outcome is how far the search for one title is.
@@ -462,12 +477,17 @@ func (s *Service) searchOne(ctx context.Context, q Query, searches, copied *int)
 	case q.Movie:
 		steps = []func() Outcome{hashtag, direct, news}
 	}
+	result := Missing
 	for _, step := range steps {
-		if o := step(); o != Missing {
+		switch o := step(); {
+		case o == Have && !q.Movie:
+			// Other episodes may still be found by the next step.
+			result = Have
+		case o != Missing:
 			return o, notes
 		}
 	}
-	return Missing, notes
+	return result, notes
 }
 
 func outcomeOf(copied, have, stop bool) Outcome {
@@ -537,6 +557,15 @@ func (s *Service) scanLibrary() {
 	}()
 }
 
+// flooded backs off and reports true when Telegram answered a call with a flood wait.
+func (s *Service) flooded(err error) bool {
+	if _, ok := tgerr.AsFloodWait(err); !ok {
+		return false
+	}
+	s.searchFailed(err)
+	return true
+}
+
 // searchFailed backs off for as long as Telegram asked when it answered with a flood wait.
 func (s *Service) searchFailed(err error) {
 	s.warn("telegram search", err)
@@ -558,13 +587,18 @@ func (s *Service) handle(ctx context.Context, q Query, hits []tguser.SearchHit, 
 		if !ok {
 			return true
 		}
-		if st, n := s.seenState(ctx, tag); st == catalog.SeenDone || (st == catalog.SeenTried && n >= lim.MaxCopyTries) {
+		if st, _ := s.seenState(ctx, tag); st == catalog.SeenDone {
+			skip[tag] = true
+			continue
+		}
+		// A direct channel marks an episode without the language suffix.
+		if st, _ := s.seenState(ctx, naming.BaseTag(tag)); !q.Movie && st == catalog.SeenDone {
 			skip[tag] = true
 			continue
 		}
 		ready, err := s.TG.InReady(ctx, naming.BaseTag(tag))
 		if err != nil {
-			s.warn("telegram search", err)
+			s.searchFailed(err)
 			return false
 		}
 		if ready {
@@ -584,8 +618,11 @@ func (s *Service) handle(ctx context.Context, q Query, hits []tguser.SearchHit, 
 		}
 		err = s.TG.Copy(ctx, tguser.SourceRef{ChannelID: hit.ChannelID, AccessHash: hit.AccessHash}, s.withSubtitle(ctx, hit))
 		if err != nil {
+			if s.flooded(err) {
+				return false
+			}
 			s.warn("copy "+tag, err)
-			s.markSeen(ctx, tag, catalog.SeenTried)
+			s.markSeen(ctx, hitKey(hit), catalog.SeenTried)
 			rejected[hitKey(hit)] = true
 			continue
 		}
@@ -609,7 +646,7 @@ func (s *Service) choose(ctx context.Context, q Query, hits []tguser.SearchHit, 
 		if rejected[hitKey(h)] || s.getTrust(catalog.TrustChannel, channelKey(h.ChannelID)).Denied {
 			continue
 		}
-		if st, _ := s.seenState(ctx, hitKey(h)); st == catalog.SeenReject {
+		if st, _ := s.seenState(ctx, hitKey(h)); st == catalog.SeenReject || s.gaveUp(ctx, h, s.Limits.withDefaults().MaxCopyTries) {
 			continue
 		}
 		if id := signerOf(h); id != "" && s.getTrust(catalog.TrustKey, id).Denied {
@@ -624,6 +661,13 @@ func (s *Service) choose(ctx context.Context, q Query, hits []tguser.SearchHit, 
 		}
 		return score
 	})
+}
+
+// gaveUp reports that copying this one post failed too often. Other posts of the same film or
+// episode are still tried.
+func (s *Service) gaveUp(ctx context.Context, h tguser.SearchHit, maxTries int) bool {
+	st, n := s.seenState(ctx, hitKey(h))
+	return st == catalog.SeenTried && n >= maxTries
 }
 
 // signerOf is the key id of an authentic signature in the caption, or "".

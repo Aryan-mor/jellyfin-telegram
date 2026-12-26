@@ -2,13 +2,20 @@ package tgsearch
 
 import (
 	"context"
+	"slices"
 	"sort"
 
 	"github.com/Aryan-mor/kino/internal/catalog"
+	"github.com/Aryan-mor/kino/internal/naming"
 	"github.com/Aryan-mor/kino/internal/tguser"
 )
 
 const channelBudget = 15
+
+// seriesHits is Telegram's largest page. The newest hits are episodes already held, so a small page
+// would never reach the older ones.
+// shortcut: no paging, add it when one channel holds more than 100 files of a series.
+const seriesHits = 100
 
 // channelSearch is the signed-in account, or the hashtag index wrapper around it.
 type channelSearch interface {
@@ -16,8 +23,8 @@ type channelSearch interface {
 	SearchPosts(ctx context.Context, ref tguser.SourceRef, query string, limit int) ([]tguser.TextPost, error)
 }
 
-// searchDirect looks through the direct file channels for one film. It stops at the first
-// channel that yields a file the title check and the size check both accept.
+// searchDirect looks through the direct file channels for one title. A film stops at the first
+// file the title check and the size check both accept. A series goes on to the copy cap.
 func (s *Service) searchDirect(ctx context.Context, q Query, searches, copied *int) (found int, stop, have bool) {
 	// Films always. A Seerr request also, including a series: a channel search is cheap.
 	if (!q.Movie && !q.Request) || s.Lists == nil || copied == nil || *copied >= 3 {
@@ -36,6 +43,14 @@ func (s *Service) searchDirect(ctx context.Context, q Query, searches, copied *i
 		s.warn("list direct channels", err)
 		return 0, false, false
 	}
+	limit := 20
+	if !q.Movie {
+		limit = seriesHits
+	}
+	// A series goes on past episodes it holds, and says so only when nothing new turned up.
+	held, before := false, *copied
+	// Several search texts return the same post. It is tried once.
+	looked := map[string]bool{}
 	used := 0
 	for _, src := range channels {
 		if used >= channelBudget || *copied >= 3 {
@@ -50,23 +65,42 @@ func (s *Service) searchDirect(ctx context.Context, q Query, searches, copied *i
 				return found, true, false
 			}
 			used++
-			hits, err := finder.SearchChannel(ctx, ref, text, 20)
+			hits, err := finder.SearchChannel(ctx, ref, text, limit)
 			if err != nil {
-				s.searchFailed(err)
-				return found, true, false
+				// One unreadable channel must not end a series search. An outage also fails the
+				// hashtag step, which stops the pass there.
+				flood := s.flooded(err)
+				if flood || q.Movie || ctx.Err() != nil {
+					if !flood {
+						s.searchFailed(err)
+					}
+					return found, true, false
+				}
+				s.warn("search direct channel", err)
+				break
 			}
 			found += len(hits)
+			hits = slices.DeleteFunc(slices.Clone(hits), func(h tguser.SearchHit) bool {
+				old := looked[hitKey(h)]
+				looked[hitKey(h)] = true
+				return old
+			})
 			switch s.takeFile(ctx, q, hits, copied) {
 			case takeCopied:
-				return found, false, false
+				if q.Movie || *copied >= 3 {
+					return found, false, false
+				}
 			case takeHave:
-				return found, false, true
+				if q.Movie {
+					return found, false, true
+				}
+				held = true
 			case takeStop:
 				return found, true, false
 			}
 		}
 	}
-	return found, false, false
+	return found, false, held && *copied == before
 }
 
 const (
@@ -102,9 +136,11 @@ func (s *Service) directChannels(ctx context.Context) ([]catalog.Source, error) 
 	return on, nil
 }
 
-// takeFile copies the first hit that matches the title and passes the file check.
+// takeFile copies the first film hit, or every missing episode up to the copy cap, that matches the
+// title and passes the file check.
 func (s *Service) takeFile(ctx context.Context, q Query, hits []tguser.SearchHit, copied *int) int {
-	tag := q.Text()
+	maxTries := s.Limits.withDefaults().MaxCopyTries
+	result := takeNone
 	for _, hit := range hits {
 		if hit.NoForward || hit.MessageID == 0 || hit.ChannelID == 0 || hit.ChannelID == s.LibraryChannel {
 			continue
@@ -112,17 +148,36 @@ func (s *Service) takeFile(ctx context.Context, q Query, hits []tguser.SearchHit
 		if ok, _ := MatchTitle(q, hit); !ok {
 			continue
 		}
-		if st, _ := s.seenState(ctx, tag); st == catalog.SeenDone {
-			return takeHave
+		tag := q.Text()
+		if !q.Movie {
+			if tag = episodeTag(q, hit); tag == "" {
+				continue
+			}
 		}
-		ready, err := s.TG.InReady(ctx, tag)
-		if err != nil {
-			s.warn("telegram search", err)
-			return takeStop
+		st, _ := s.seenState(ctx, tag)
+		held := st == catalog.SeenDone
+		if !held {
+			ready, err := s.TG.InReady(ctx, tag)
+			if err != nil {
+				s.searchFailed(err)
+				return takeStop
+			}
+			if ready {
+				s.markSeen(ctx, tag, catalog.SeenDone)
+				held = true
+			}
 		}
-		if ready {
-			s.markSeen(ctx, tag, catalog.SeenDone)
-			return takeHave
+		if held {
+			if q.Movie {
+				return takeHave
+			}
+			if result == takeNone {
+				result = takeHave
+			}
+			continue
+		}
+		if !q.Movie && s.gaveUp(ctx, hit, maxTries) {
+			continue
 		}
 		if ok, reason := checkFile(q, hit, hit.Duration, s.Verify); !ok {
 			if s.Log != nil {
@@ -130,10 +185,13 @@ func (s *Service) takeFile(ctx context.Context, q Query, hits []tguser.SearchHit
 			}
 			continue
 		}
-		err = s.TG.Copy(ctx, tguser.SourceRef{ChannelID: hit.ChannelID, AccessHash: hit.AccessHash}, s.withSubtitle(ctx, hit))
+		err := s.TG.Copy(ctx, tguser.SourceRef{ChannelID: hit.ChannelID, AccessHash: hit.AccessHash}, s.withSubtitle(ctx, hit))
 		if err != nil {
+			if s.flooded(err) {
+				return takeStop
+			}
 			s.warn("copy "+tag, err)
-			s.markSeen(ctx, tag, catalog.SeenTried)
+			s.markSeen(ctx, hitKey(hit), catalog.SeenTried)
 			continue
 		}
 		s.markSeen(ctx, tag, catalog.SeenDone)
@@ -142,7 +200,23 @@ func (s *Service) takeFile(ctx context.Context, q Query, hits []tguser.SearchHit
 		if s.Log != nil {
 			s.Log.Info("copied a file found on Telegram", "tag", tag, "channel", hit.ChannelID)
 		}
-		return takeCopied
+		result = takeCopied
+		if q.Movie || *copied >= 3 {
+			break
+		}
 	}
-	return takeNone
+	return result
+}
+
+// episodeTag is the hashtag of the episode a hit holds, without a language suffix. It is "" when
+// neither the hashtag nor the name says which episode it is.
+func episodeTag(q Query, hit tguser.SearchHit) string {
+	if tag := tagOf(q, hit.Caption); tag != "" {
+		return naming.BaseTag(tag)
+	}
+	p := naming.Parse(hit.Name, hit.Caption)
+	if !p.Episode || p.Number <= 0 {
+		return ""
+	}
+	return naming.TagWith(true, q.TMDB, p.Season, p.Number, "", "")
 }

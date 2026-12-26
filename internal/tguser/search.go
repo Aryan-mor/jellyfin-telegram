@@ -49,7 +49,8 @@ func (m *Manager) SearchHashtag(ctx context.Context, query string) ([]SearchHit,
 			Q:          query,
 			Filter:     &tg.InputMessagesFilterDocument{},
 			OffsetPeer: &tg.InputPeerEmpty{},
-			Limit:      20,
+			// A long series: the newest hits are episodes already held.
+			Limit: 100,
 		})
 		if err != nil {
 			return nil, err
