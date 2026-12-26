@@ -1,7 +1,14 @@
 import { z } from "zod";
 import { flag, list, number, text } from "@/lib/service-schema";
 
-export const REQUEST_STATUSES = ["pending", "searching", "available", "failed"] as const;
+export const REQUEST_STATUSES = [
+  "waiting",
+  "pending",
+  "searching",
+  "available",
+  "failed",
+  "declined",
+] as const;
 
 const status = z.enum(REQUEST_STATUSES);
 const mediaType = z.enum(["movie", "tv"]);
@@ -20,7 +27,10 @@ const requestSchema = z.object({
   createdAt: z.string(),
 });
 
-export const requestsSchema = z.object({ items: list(requestSchema) });
+export const requestsSchema = z.object({
+  items: list(requestSchema),
+  approvalRequired: flag,
+});
 
 const discoveredSchema = z.object({
   mediaType,

@@ -88,8 +88,9 @@ type NewRequest struct {
 	PosterPath string
 	Seasons    []int
 	AllSeasons bool
-	// UserID is who asks.
+	// UserID is who asks. An administrator never waits for approval.
 	UserID string
+	Admin  bool
 }
 
 // Create adds a request, or adds to the one there is for the title, and starts looking for it.
@@ -123,15 +124,34 @@ func (s *Service) Create(ctx context.Context, n NewRequest) (Request, error) {
 		return Request{}, err
 	}
 	have := titles[want.key()]
-	saved, fresh, err := s.store.save(ctx, want, func(seasons []Season) bool { return holds(have, seasons) })
+	required, err := s.store.approvalRequired(ctx)
+	if err != nil {
+		return Request{}, err
+	}
+	saved, fresh, err := s.store.save(ctx, want, required && !n.Admin, func(seasons []Season) bool { return holds(have, seasons) })
 	if err != nil {
 		return Request{}, fmt.Errorf("keep the request: %w", err)
 	}
-	if fresh && s.fulfil != nil {
-		// The search goes on after the answer is sent.
-		go s.fulfil(context.WithoutCancel(ctx), saved)
+	if fresh {
+		s.start(ctx, saved)
 	}
 	return saved, nil
+}
+
+// start looks for a title. The search goes on after the answer is sent.
+func (s *Service) start(ctx context.Context, r Request) {
+	if s.fulfil != nil {
+		go s.fulfil(context.WithoutCancel(ctx), r)
+	}
+}
+
+// Decide approves or declines a request that waits for an administrator.
+func (s *Service) Decide(ctx context.Context, id int64, approve bool) (Request, error) {
+	r, changed, err := s.store.decide(ctx, id, approve)
+	if err == nil && changed && r.Status == Pending {
+		s.start(ctx, r)
+	}
+	return r, err
 }
 
 // lookUp names a request with what TMDB knows, and says how long its seasons are. Specials and
@@ -171,13 +191,13 @@ func (s *Service) Requests(ctx context.Context) ([]Request, error) {
 	return s.store.list(ctx)
 }
 
-// Open lists the requests that are not in the library yet, oldest first.
+// Open lists the requests to search for, those that are not in the library yet, oldest first.
 func (s *Service) Open(ctx context.Context) ([]Request, error) {
 	all, err := s.Requests(ctx)
 	if err != nil {
 		return nil, err
 	}
-	open := slices.DeleteFunc(all, func(r Request) bool { return r.Status == Available })
+	open := slices.DeleteFunc(all, func(r Request) bool { return r.Status == Available || r.Approval != "" })
 	slices.Reverse(open)
 	return open, nil
 }

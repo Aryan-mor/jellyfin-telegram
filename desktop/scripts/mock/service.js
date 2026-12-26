@@ -51,7 +51,11 @@ const answerFor = async (request, { pathname, searchParams }, isFirstStart) => {
     return { status: 403, body: { error: "the code is not right" } };
   }
   if (request.method === "POST") {
-    const change = changes[pathname] ?? users.changeFor(pathname) ?? (() => ({ ok: true }));
+    const change =
+      changes[pathname] ??
+      users.changeFor(pathname) ??
+      requests.decisionFor(pathname) ??
+      (() => ({ ok: true }));
     const body = change(await readBody(request));
     if (pathname === "/panel/restart" || pathname === "/panel/update") {
       goAway();

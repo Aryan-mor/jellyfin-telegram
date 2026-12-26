@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -30,6 +31,11 @@ CREATE TABLE IF NOT EXISTS seerr_users (
 	id      INTEGER PRIMARY KEY AUTOINCREMENT,
 	user_id TEXT NOT NULL UNIQUE
 );
+CREATE TABLE IF NOT EXISTS request_approvals (
+	request_id INTEGER PRIMARY KEY,
+	state      TEXT NOT NULL CHECK (state IN ('waiting', 'declined'))
+);
+CREATE TABLE IF NOT EXISTS seerr_settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 `
 
 // MediaType is what a request is about.
@@ -61,6 +67,10 @@ const (
 	Available Status = "available"
 	// Failed was not found. Kino looks again later.
 	Failed Status = "failed"
+	// Waiting needs the yes of an administrator before it is searched.
+	Waiting Status = "waiting"
+	// Declined was turned down by an administrator.
+	Declined Status = "declined"
 )
 
 // ErrNotFound means there is no such request.
@@ -82,7 +92,10 @@ type Request struct {
 	PosterPath string
 	Seasons    []Season
 	Status     Status
-	Message    string
+	// Approval is Waiting or Declined while the request may not be searched, and empty otherwise.
+	// Status shows it too, unless the title reached the library anyway.
+	Approval Status
+	Message  string
 	// RequestedBy is the id of a user of the media server.
 	RequestedBy string
 	Created     time.Time
@@ -109,13 +122,14 @@ func openStore(ctx context.Context, db *sql.DB) (*store, error) {
 	return &store{db: db, now: time.Now}, nil
 }
 
-const columns = `id, media_type, tmdb_id, title, year, poster_path, seasons_json, status, status_message, requested_by, created_at, updated_at`
+const columns = `id, media_type, tmdb_id, title, year, poster_path, seasons_json, status, status_message, requested_by, created_at, updated_at,
+	COALESCE((SELECT state FROM request_approvals WHERE request_id=requests.id), '')`
 
 func scanRequest(row interface{ Scan(...any) error }) (Request, error) {
 	var r Request
 	var seasons string
 	var created, updated int64
-	err := row.Scan(&r.ID, &r.Type, &r.TMDB, &r.Title, &r.Year, &r.PosterPath, &seasons, &r.Status, &r.Message, &r.RequestedBy, &created, &updated)
+	err := row.Scan(&r.ID, &r.Type, &r.TMDB, &r.Title, &r.Year, &r.PosterPath, &seasons, &r.Status, &r.Message, &r.RequestedBy, &created, &updated, &r.Approval)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Request{}, ErrNotFound
 	}
@@ -123,6 +137,9 @@ func scanRequest(row interface{ Scan(...any) error }) (Request, error) {
 		return Request{}, err
 	}
 	r.Created, r.Updated = time.Unix(created, 0).UTC(), time.Unix(updated, 0).UTC()
+	if r.Approval != "" && r.Status != Available {
+		r.Status = r.Approval
+	}
 	return r, json.Unmarshal([]byte(seasons), &r.Seasons)
 }
 
@@ -150,8 +167,9 @@ func (s *store) get(ctx context.Context, id int64) (Request, error) {
 
 // save adds a request. There is one per title, so asking again adds the new seasons to it. inLibrary
 // tells whether these seasons, or the film, are already there. fresh reports that something has to
-// be looked for: the request is new, asks for more, failed before, or its files are gone.
-func (s *store) save(ctx context.Context, want Request, inLibrary func([]Season) bool) (saved Request, fresh bool, err error) {
+// be looked for: the request is new, asks for more, failed before, or its files are gone. With
+// ask, anything new waits for an administrator. Without it, asking approves.
+func (s *store) save(ctx context.Context, want Request, ask bool, inLibrary func([]Season) bool) (saved Request, fresh bool, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Request{}, false, err
@@ -171,8 +189,22 @@ func (s *store) save(ctx context.Context, want Request, inLibrary func([]Season)
 	if inLibrary(want.Seasons) {
 		want.Status = Available
 	}
-	active := old.Status == Pending || old.Status == Searching
-	if slices.Equal(want.Seasons, old.Seasons) && (want.Status == old.Status || (active && want.Status == Pending)) {
+	// shortcut: more seasons put the whole title back to waiting, because there is one request per
+	// title. Split requests by season if a search already under way must go on meanwhile.
+	grew := old.ID == 0 || !slices.Equal(want.Seasons, old.Seasons)
+	// More episodes of a season are not something new to approve. Files that are gone are.
+	sameNumber := func(a, b Season) bool { return a.Number == b.Number }
+	more := old.ID == 0 || !slices.EqualFunc(want.Seasons, old.Seasons, sameNumber)
+	switch {
+	case !ask || want.Status == Available:
+		want.Approval = ""
+	case more || old.Status == Available || old.Approval == Declined:
+		want.Approval = Waiting
+	default:
+		want.Approval = old.Approval
+	}
+	active := old.Status == Pending || old.Status == Searching || old.Status == Waiting
+	if !grew && want.Approval == old.Approval && (want.Status == old.Status || (active && want.Status == Pending)) {
 		return old, false, nil
 	}
 	seasons, err := seasonsJSON(want.Seasons)
@@ -194,7 +226,83 @@ func (s *store) save(ctx context.Context, want Request, inLibrary func([]Season)
 	if err != nil {
 		return Request{}, false, err
 	}
+	if err := setApproval(ctx, tx, saved.ID, want.Approval); err != nil {
+		return Request{}, false, err
+	}
+	// The row was read before its approval changed.
+	saved.Approval, saved.Status = want.Approval, want.Status
+	if saved.Approval != "" {
+		saved.Status = saved.Approval
+	}
 	return saved, saved.Status == Pending, tx.Commit()
+}
+
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func setApproval(ctx context.Context, db execer, id int64, state Status) error {
+	if state == "" {
+		_, err := db.ExecContext(ctx, `DELETE FROM request_approvals WHERE request_id=?`, id)
+		return err
+	}
+	_, err := db.ExecContext(ctx, `INSERT INTO request_approvals(request_id, state) VALUES(?,?)
+		ON CONFLICT(request_id) DO UPDATE SET state=excluded.state`, id, state)
+	return err
+}
+
+// decide approves or declines a request that waits, or was declined. changed is false when there
+// was nothing to decide.
+func (s *store) decide(ctx context.Context, id int64, approve bool) (r Request, changed bool, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Request{}, false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// The write comes first and says whether there was something to decide, so two answers at once
+	// start one search.
+	change := `UPDATE request_approvals SET state='declined' WHERE request_id=? AND state='waiting'`
+	if approve {
+		change = `DELETE FROM request_approvals WHERE request_id=?`
+	}
+	res, err := tx.ExecContext(ctx, change, id)
+	if err != nil {
+		return Request{}, false, err
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return Request{}, false, err
+	}
+	// A search that failed or was under way before the request waited starts over.
+	if rows > 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE requests SET status=?, status_message='', updated_at=?
+			WHERE id=? AND status<>'available'`, Pending, s.now().Unix(), id); err != nil {
+			return Request{}, false, err
+		}
+	}
+	r, err = scanRequest(tx.QueryRowContext(ctx, `SELECT `+columns+` FROM requests WHERE id=?`, id))
+	if err != nil {
+		return Request{}, false, err
+	}
+	return r, rows > 0, tx.Commit()
+}
+
+const approvalSetting = "require_approval"
+
+// approvalRequired reports that requests of people who are not administrators wait for one.
+func (s *store) approvalRequired(ctx context.Context) (bool, error) {
+	var value string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM seerr_settings WHERE name=?`, approvalSetting).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return value == "true", err
+}
+
+func (s *store) requireApproval(ctx context.Context, on bool) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO seerr_settings(name, value) VALUES(?,?)
+		ON CONFLICT(name) DO UPDATE SET value=excluded.value`, approvalSetting, strconv.FormatBool(on))
+	return err
 }
 
 func seasonsJSON(seasons []Season) (string, error) {
@@ -244,6 +352,9 @@ func (s *store) describe(ctx context.Context, r Request) error {
 }
 
 func (s *store) delete(ctx context.Context, id int64) error {
+	if err := setApproval(ctx, s.db, id, ""); err != nil {
+		return err
+	}
 	res, err := s.db.ExecContext(ctx, `DELETE FROM requests WHERE id=?`, id)
 	if err != nil {
 		return err

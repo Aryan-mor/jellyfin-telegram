@@ -21,9 +21,11 @@ const TYPES = ["all", "movie", "tv"] as const;
 
 const isType = (value: string): value is Search["type"] => TYPES.some((type) => type === value);
 
-/** A title that failed can be asked for again, and a show that lacks episodes can be completed. */
+/** A title that failed or was declined can be asked for again, and a show that lacks episodes can be completed. */
 const canRequest = ({ inLibrary, partial, requestStatus }: Discovered) =>
-  requestStatus === "failed" || (requestStatus === undefined && (!inLibrary || partial));
+  requestStatus === "failed" ||
+  requestStatus === "declined" ||
+  (requestStatus === undefined && (!inLibrary || partial));
 
 const Availability = ({ inLibrary, partial, requestStatus }: Discovered) => {
   if (requestStatus !== undefined) {

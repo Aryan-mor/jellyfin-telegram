@@ -10,7 +10,7 @@ const titles = [
   { mediaType: "tv", tmdbId: 5, title: "Another Sample Show", year: 2024 },
 ].map((title) => ({ inLibrary: false, partial: false, overview: "A made-up title.", ...title }));
 
-let nextId = 5;
+let nextId = 6;
 
 const request = (id, { mediaType, tmdbId, title, year }, status, extra = {}) => ({
   id,
@@ -25,7 +25,10 @@ const request = (id, { mediaType, tmdbId, title, year }, status, extra = {}) => 
   ...extra,
 });
 
+let approvalRequired = false;
+
 let requests = [
+  request(5, titles[4], "waiting", { requestedBy: "guest" }),
   request(1, titles[1], "searching"),
   request(2, titles[3], "pending"),
   request(3, titles[0], "available"),
@@ -70,7 +73,7 @@ export const reads = {
     requests: counts(),
     cache: { usedBytes: 18_400_000_000, limitBytes: 50_000_000_000 },
   }),
-  "/panel/requests": () => ({ items: requests, counts: counts() }),
+  "/panel/requests": () => ({ items: requests, counts: counts(), approvalRequired }),
   "/panel/cache": () => ({
     used_bytes: 3_100_000_000,
     limit_bytes: 4_294_967_296,
@@ -96,6 +99,10 @@ export const reads = {
 };
 
 export const changes = {
+  "/panel/requests/approval": ({ required }) => {
+    approvalRequired = required;
+    return { ok: true };
+  },
   "/panel/cache/clear": () => ({ freed_bytes: 1_000_000_000 }),
   "/panel/requests": (wanted) => {
     const made = request(nextId, wanted, "searching", { createdAt: new Date().toISOString() });
@@ -106,6 +113,21 @@ export const changes = {
     }, SEARCH_MS);
     return made;
   },
+};
+
+/** Answers a path such as "/panel/requests/3/approve". */
+export const decisionFor = (pathname) => {
+  const [, id, verb] = /^\/panel\/requests\/(\d+)\/(approve|decline)$/.exec(pathname) ?? [];
+  if (!verb) {
+    return undefined;
+  }
+  return () => {
+    const made = requests.find((item) => item.id === Number(id));
+    if (made) {
+      made.status = verb === "approve" ? "searching" : "declined";
+    }
+    return { ok: true };
+  };
 };
 
 /** Deletes the request a path such as "/panel/requests/3" names. */

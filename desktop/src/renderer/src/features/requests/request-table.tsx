@@ -1,4 +1,4 @@
-import { Trash2 } from "lucide-react";
+import { Check, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { confirm } from "@/components/confirm";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import {
 import { useAction } from "@/hooks/use-action";
 import { day, joined } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { remove } from "@/lib/service";
+import { remove, write } from "@/lib/service";
 import { useRefreshRequests } from "./queries";
 import { RequestStatusBadge } from "./request-status";
 import type { MediaRequest } from "./schema";
@@ -50,6 +50,51 @@ const DeleteButton = ({ id, title }: Pick<MediaRequest, "id" | "title">) => {
   );
 };
 
+/** Approves a request that waits or was declined, and declines one that waits. */
+const DecisionButtons = ({ id, title, status }: Pick<MediaRequest, "id" | "title" | "status">) => {
+  const refresh = useRefreshRequests();
+  const { busy, start } = useAction<"approve" | "decline">();
+  const decide = (verb: "approve" | "decline") => {
+    start(verb, async () => {
+      await write(`/panel/requests/${id}/${verb}`);
+      await refresh();
+    });
+  };
+  if (status !== "waiting" && status !== "declined") {
+    return null;
+  }
+  return (
+    <>
+      <Button
+        size="icon"
+        variant="ghost"
+        aria-label={t("Approve the request for {{title}}", { title })}
+        loading={busy === "approve"}
+        disabled={busy !== null}
+        onClick={() => {
+          decide("approve");
+        }}
+      >
+        {busy !== "approve" && <Check />}
+      </Button>
+      {status === "waiting" && (
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label={t("Decline the request for {{title}}", { title })}
+          loading={busy === "decline"}
+          disabled={busy !== null}
+          onClick={() => {
+            decide("decline");
+          }}
+        >
+          {busy !== "decline" && <X />}
+        </Button>
+      )}
+    </>
+  );
+};
+
 const Row = ({ request }: { request: MediaRequest }) => {
   const { id, title, mediaType, tmdbId, posterPath, seasons, status, statusMessage } = request;
   return (
@@ -80,6 +125,7 @@ const Row = ({ request }: { request: MediaRequest }) => {
       <TableCell>{request.requestedBy === "" ? "–" : request.requestedBy}</TableCell>
       <TableCell>{day(request.createdAt)}</TableCell>
       <TableCell className="text-end">
+        <DecisionButtons id={id} title={title} status={status} />
         <DeleteButton id={id} title={title} />
       </TableCell>
     </TableRow>

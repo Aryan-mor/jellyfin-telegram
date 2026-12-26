@@ -106,7 +106,7 @@ func holds(t *jfapi.Title, seasons []Season) bool {
 // app offers to ask again.
 func (s Status) media() mediaStatus {
 	switch s {
-	case Pending:
+	case Pending, Waiting:
 		return statusPending
 	case Searching:
 		return statusProcessing

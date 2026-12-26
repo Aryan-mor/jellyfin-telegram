@@ -28,6 +28,9 @@ func (p *Panel) Mount(mux *http.ServeMux, prefix string, guard func(http.Handler
 	mux.HandleFunc("GET "+prefix+"/requests", guard(p.handleList))
 	mux.HandleFunc("POST "+prefix+"/requests", guard(p.handleCreate))
 	mux.HandleFunc("DELETE "+prefix+"/requests/{id}", guard(p.handleDelete))
+	mux.HandleFunc("POST "+prefix+"/requests/{id}/approve", guard(p.handleDecide(true)))
+	mux.HandleFunc("POST "+prefix+"/requests/{id}/decline", guard(p.handleDecide(false)))
+	mux.HandleFunc("POST "+prefix+"/requests/approval", guard(p.handleApproval))
 	mux.HandleFunc("GET "+prefix+"/discover", guard(p.handleDiscover))
 }
 
@@ -194,7 +197,37 @@ func (p *Panel) handleList(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "counts": countOf(requests)})
+	required, err := p.Service.store.approvalRequired(r.Context())
+	if err != nil {
+		p.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "counts": countOf(requests), "approvalRequired": required})
+}
+
+func (p *Panel) handleApproval(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Required *bool `json:"required"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(&body); err != nil || body.Required == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
+		return
+	}
+	if err := p.Service.store.requireApproval(r.Context(), *body.Required); err != nil {
+		p.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (p *Panel) handleDecide(approve bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, err := p.Service.Decide(r.Context(), int64(intOf(r.PathValue("id"), 0)), approve); err != nil {
+			p.fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	}
 }
 
 func (p *Panel) handleCreate(w http.ResponseWriter, r *http.Request) {
@@ -217,7 +250,7 @@ func (p *Panel) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	saved, err := p.Service.Create(r.Context(), NewRequest{
 		Type: body.MediaType, TMDB: body.TMDB, Title: body.Title, Year: body.Year, PosterPath: body.PosterPath,
-		Seasons: body.Seasons.numbers, AllSeasons: body.Seasons.all, UserID: admin.ID,
+		Seasons: body.Seasons.numbers, AllSeasons: body.Seasons.all, UserID: admin.ID, Admin: true,
 	})
 	if err != nil {
 		p.fail(w, err)

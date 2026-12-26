@@ -9,6 +9,8 @@ const READ_INFO = "GET /panel/kino-info";
 const READ_REQUESTS = "GET /panel/requests";
 const DELETE_SEVENTH = "DELETE /panel/requests/7";
 const DISCOVER = "GET /panel/discover";
+const APPROVE_SEVENTH = "POST /panel/requests/7/approve";
+const SET_APPROVAL = "POST /panel/requests/approval";
 
 const INFO = {
   standalone: true,
@@ -55,6 +57,23 @@ it("shows the requests of one status", async () => {
   expect(screen.queryByText("Waiting Film")).toBeNull();
   const row = screen.getByRole("row", { name: /Missing Film/ });
   expect(within(row).getByText("Failed")).toBeDefined();
+});
+
+it("approves a request that waits, and turns approval on", async () => {
+  const items = [request(7, "Waiting Film", "waiting")];
+  const service = show({
+    [READ_REQUESTS]: () => ({ body: { items, approvalRequired: false } }),
+    [APPROVE_SEVENTH]: () => ({ body: { ok: true } }),
+    [SET_APPROVAL]: () => ({ body: { ok: true } }),
+  });
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Approve the request for Waiting Film" }),
+  );
+  await userEvent.click(screen.getByRole("switch", { name: "Approve requests of other users" }));
+
+  expect(service.asked.some(({ path }) => path === "/panel/requests/7/approve")).toBe(true);
+  expect(service.sentTo("/panel/requests/approval")).toEqual([{ required: true }]);
 });
 
 it("deletes a request only after asking", async () => {
