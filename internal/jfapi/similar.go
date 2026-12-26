@@ -19,7 +19,11 @@ func (s *Server) handleSimilar(w http.ResponseWriter, r *http.Request) {
 		n = series
 	}
 	nodes := s.similar(n)
-	s.writePage(w, r, nodes[:min(queryOf(r).number("limit", defaultSimilar), len(nodes))])
+	// writePage applies the client's own page, so only a request without a limit is cut here.
+	if queryOf(r).get("limit") == "" {
+		nodes = nodes[:min(defaultSimilar, len(nodes))]
+	}
+	s.writePage(w, r, nodes)
 }
 
 // similar puts the title with the most shared genres first, and the better rated of equals. The

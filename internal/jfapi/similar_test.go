@@ -22,7 +22,8 @@ func TestSimilarTitlesShareGenres(t *testing.T) {
 	setTMDB(arrival, matrix.ID+1)
 	r.wantNames("/Items/"+r.id(matrixHD)+"/Similar", "Arrival")
 	r.wantNames("/Movies/"+r.id(arrival)+"/Similar", "The Matrix")
-	r.wantNames("/Items/"+r.id(matrixHD)+"/Similar?limit=0", "")
+	r.wantNames("/Items/"+r.id(matrixHD)+"/Similar?limit=1", "Arrival")
+	r.wantNames("/Items/"+r.id(matrixHD)+"/Similar?startIndex=1&limit=1", "")
 	// A second copy of the same title is not similar to it.
 	setTMDB(arrival, matrix.ID)
 	r.wantNames("/Items/"+r.id(matrixHD)+"/Similar", "")
