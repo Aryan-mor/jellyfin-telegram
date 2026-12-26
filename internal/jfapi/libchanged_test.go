@@ -49,6 +49,9 @@ func TestSocketTellsAboutLibraryChanges(t *testing.T) {
 			if m.MessageType == "LibraryChanged" {
 				var u libraryUpdate
 				decode(t, m.Data, &u)
+				if !strings.Contains(string(m.Data), `"IsEmpty":false`) {
+					t.Errorf("the message lacks IsEmpty, which apps require: %s", m.Data)
+				}
 				return u
 			}
 		}
