@@ -67,7 +67,7 @@ Manage your library, connection addresses, requests, and Telegram bot pool from 
 
 ### Playback (Fladder &amp; Jellyfin clients)
 
-Kino speaks the Jellyfin API natively, so you stream your Telegram library straight into **[Fladder](https://github.com/DonutWare/Fladder)**, Swiftfin, Findroid, Infuse, Streamyfin, or any other Jellyfin client — direct play with seeking, subtitles, resume, and next up.
+Kino speaks the Jellyfin API natively, so you stream your Telegram library straight into **[Fladder](https://github.com/DonutWare/Fladder)**, Swiftfin, Findroid, Infuse, Streamyfin, or any other Jellyfin client — direct play with seeking, subtitles, resume, next up, and playlists.
 
 <table>
   <tr>
@@ -161,7 +161,7 @@ message and what to do. Everything else in this file is optional detail.
 
 - Built-in media server with the Jellyfin API: use the Jellyfin apps you know, with nothing else to install
 - Direct play only: files are sent as they are, never transcoded
-- Users, resume, next up, favourites and watched state, kept in one SQLite file
+- Users, resume, next up, favourites, playlists and watched state, kept in one SQLite file
 - Quick Connect: sign a TV in with a six-digit code instead of a password
 - Apps on the home network find the server by themselves
 - Skip intro and credits, from the named chapters of MKV files
@@ -512,7 +512,7 @@ a Jellyfin.
   player, such as Infuse, or the VLC or mpv player inside Swiftfin and Findroid.
 - **Accounts.** The first start makes one administrator. Choose the login with `KINO_ADMIN_USER` and
   `KINO_ADMIN_PASSWORD` before that. Add more people in the app under **Users**. Everyone has their own
-  progress, favourites and watched marks. A new password signs out every device of that user.
+  progress, favourites, playlists and watched marks. A new password signs out every device of that user.
 - **Quick Connect.** Choose it in the player, then type its six digits under **Users** in the app. The app shows
   which device asks before you let it in. A code works once and for ten minutes.
 - **Finding the server.** Apps that search the home network find Kino through UDP port 7359. If the search

@@ -44,6 +44,19 @@ CREATE TABLE IF NOT EXISTS playback (
 	favorite       INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (user_id, item_id)
 );
+CREATE TABLE IF NOT EXISTS playlists (
+	id         TEXT PRIMARY KEY,
+	user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	name       TEXT NOT NULL,
+	created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS playlists_user ON playlists(user_id);
+CREATE TABLE IF NOT EXISTS playlist_items (
+	playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+	item_id     TEXT NOT NULL,
+	position    INTEGER NOT NULL,
+	PRIMARY KEY (playlist_id, item_id)
+);
 CREATE TABLE IF NOT EXISTS metadata (
 	key        TEXT PRIMARY KEY,
 	data       TEXT NOT NULL,

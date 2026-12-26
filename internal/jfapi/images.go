@@ -72,7 +72,7 @@ func (s *Server) thumbOf(n *node) picture {
 func (s *Server) primaryImage(n *node) picture {
 	f := s.facts(n)
 	switch {
-	case n.Kind == kindFolder:
+	case n.Kind == kindFolder || n.Kind == kindPlaylist:
 		return picture{}
 	case n.Kind == kindPhoto:
 		return picture{photo: &n.Files[0].File}

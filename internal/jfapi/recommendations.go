@@ -48,7 +48,7 @@ func (s *Server) handleRecommendations(w http.ResponseWriter, r *http.Request) {
 	}
 	q := queryOf(r)
 	q["recursive"], q["includeitemtypes"] = []string{"true"}, []string{kindMovie}
-	films := s.filter(q, s.candidates(q, snap), plays)
+	films := s.filter(q, candidates(q, snap, nil), plays)
 
 	hidden, used := map[string]bool{}, map[string]bool{}
 	for _, n := range films {

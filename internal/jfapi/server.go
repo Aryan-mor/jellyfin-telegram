@@ -133,11 +133,18 @@ func (s *Server) routes() http.Handler {
 	user(s.handleViews, "GET /users/{userid}/views", "GET /userviews")
 	user(s.handleItems, "GET /users/{userid}/items", "GET /items")
 	user(s.handleItem, "GET /users/{userid}/items/{itemid}", "GET /items/{itemid}")
+	user(s.handleDeleteItem, "DELETE /items/{itemid}")
 	user(s.handleResume, "GET /users/{userid}/items/resume", "GET /items/resume", "GET /useritems/resume")
 	user(s.handleLatest, "GET /users/{userid}/items/latest", "GET /items/latest")
 	user(s.handleSeasons, "GET /shows/{itemid}/seasons")
 	user(s.handleEpisodes, "GET /shows/{itemid}/episodes")
 	user(s.handleNextUp, "GET /shows/nextup")
+
+	user(s.handleCreatePlaylist, "POST /playlists")
+	user(s.handlePlaylistItems, "GET /playlists/{playlistid}/items")
+	user(s.handleAddToPlaylist, "POST /playlists/{playlistid}/items")
+	user(s.handleRemoveFromPlaylist, "DELETE /playlists/{playlistid}/items")
+	user(s.handleMoveInPlaylist, "POST /playlists/{playlistid}/items/{itemid}/move/{newindex}")
 
 	user(s.handlePlaybackInfo, "GET /items/{itemid}/playbackinfo", "POST /items/{itemid}/playbackinfo")
 	user(s.handleSegments, "GET /mediasegments/{itemid}")
@@ -215,13 +222,22 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request) (*snapshot, bo
 	return snap, true
 }
 
-// node finds the item in the address, or answers 404.
+// node finds the item in the address, which can be a playlist of the viewer, or answers 404.
 func (s *Server) node(w http.ResponseWriter, r *http.Request) (*node, bool) {
 	snap, ok := s.snapshot(w, r)
 	if !ok {
 		return nil, false
 	}
-	n := snap.byID[normalID(r.PathValue("itemid"))]
+	id := normalID(r.PathValue("itemid"))
+	n := snap.byID[id]
+	if n == nil {
+		view, err := s.playlists(r.Context(), snap, viewer(r))
+		if err != nil {
+			s.fail(w, err)
+			return nil, false
+		}
+		n = ownItem(view, id)
+	}
 	if n == nil {
 		http.NotFound(w, r)
 		return nil, false
