@@ -89,6 +89,27 @@ func TestSavingAnApprovalDecision(t *testing.T) {
 		}
 	}
 
+	twice, _ := save(9, true, missing, 6)
+	answers := make(chan bool, 8)
+	for range cap(answers) {
+		go func() {
+			_, changed, err := st.decide(t.Context(), twice.ID, true)
+			if err != nil {
+				t.Error(err)
+			}
+			answers <- changed
+		}()
+	}
+	changes := 0
+	for range cap(answers) {
+		if <-answers {
+			changes++
+		}
+	}
+	if changes != 1 {
+		t.Errorf("approving at once changed the request %d times", changes)
+	}
+
 	waiting, _ := save(1, true, missing, 6)
 	approved, fresh := save(1, false, missing, 6)
 	wantState("an administrator asks for what waits", approved, fresh, Pending, true)

@@ -254,27 +254,37 @@ func setApproval(ctx context.Context, db execer, id int64, state Status) error {
 // decide approves or declines a request that waits, or was declined. changed is false when there
 // was nothing to decide.
 func (s *store) decide(ctx context.Context, id int64, approve bool) (r Request, changed bool, err error) {
-	r, err = s.get(ctx, id)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Request{}, false, err
 	}
-	want := Declined
+	defer func() { _ = tx.Rollback() }()
+	// The write comes first and says whether there was something to decide, so two answers at once
+	// start one search.
+	change := `UPDATE request_approvals SET state='declined' WHERE request_id=? AND state='waiting'`
 	if approve {
-		want = ""
+		change = `DELETE FROM request_approvals WHERE request_id=?`
 	}
-	if r.Approval == "" || r.Approval == want {
-		return r, false, nil
+	res, err := tx.ExecContext(ctx, change, id)
+	if err != nil {
+		return Request{}, false, err
 	}
-	if err := setApproval(ctx, s.db, id, want); err != nil {
+	rows, err := res.RowsAffected()
+	if err != nil {
 		return Request{}, false, err
 	}
 	// A search that failed or was under way before the request waited starts over.
-	if _, err := s.db.ExecContext(ctx, `UPDATE requests SET status=?, status_message='', updated_at=?
-		WHERE id=? AND status<>'available'`, Pending, s.now().Unix(), id); err != nil {
+	if rows > 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE requests SET status=?, status_message='', updated_at=?
+			WHERE id=? AND status<>'available'`, Pending, s.now().Unix(), id); err != nil {
+			return Request{}, false, err
+		}
+	}
+	r, err = scanRequest(tx.QueryRowContext(ctx, `SELECT `+columns+` FROM requests WHERE id=?`, id))
+	if err != nil {
 		return Request{}, false, err
 	}
-	r, err = s.get(ctx, id)
-	return r, true, err
+	return r, rows > 0, tx.Commit()
 }
 
 const approvalSetting = "require_approval"
