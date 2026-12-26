@@ -73,7 +73,9 @@ func (s *Service) coolingDown(ctx context.Context, q Query) bool {
 	return s.now().UTC().Before(nextTry(rec, s.now(), q.DigitalOut))
 }
 
-func (s *Service) noteSearched(ctx context.Context, q Query) {
+// noteSearched records a finished search. A series that just got episodes likely has more, so it
+// stays due for the next pass and its cadence starts again.
+func (s *Service) noteSearched(ctx context.Context, q Query, o Outcome) {
 	if s.Limits.withDefaults().QueryCooldown < 0 || q.Text() == "" {
 		return
 	}
@@ -84,6 +86,9 @@ func (s *Service) noteSearched(ctx context.Context, q Query) {
 	}
 	rec.Last = now
 	rec.Tries++
+	if o == Copied && !q.Movie {
+		rec.First, rec.Last = now, 0
+	}
 	rec.Digital = q.DigitalOut
 	if !q.Release.IsZero() {
 		rec.Released = q.Release.UTC().Unix()

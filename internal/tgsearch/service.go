@@ -384,9 +384,7 @@ func (s *Service) searchAll(ctx context.Context, queries []Query) []string {
 		return nil
 	}
 	s.loadTrust(ctx)
-	sort.SliceStable(queries, func(i, j int) bool {
-		return queries[i].Request && !queries[j].Request
-	})
+	s.order(ctx, queries)
 	copied, searches := 0, 0
 	var handled []string
 	for _, q := range queries {
@@ -399,7 +397,7 @@ func (s *Service) searchAll(ctx context.Context, queries []Query) []string {
 		s.report(ctx, q, Searching)
 		outcome, notes := s.searchOne(ctx, q, &searches, &copied)
 		if outcome != Stopped {
-			s.noteSearched(ctx, q)
+			s.noteSearched(ctx, q, outcome)
 			handled = append(handled, q.Text())
 		}
 		s.logSteps(ctx, q, notes)
@@ -409,6 +407,23 @@ func (s *Service) searchAll(ctx context.Context, queries []Query) []string {
 		}
 	}
 	return handled
+}
+
+// order puts requests first. A series in the middle of filling goes behind its peers, so it does
+// not take the copy cap of every pass from them.
+func (s *Service) order(ctx context.Context, queries []Query) {
+	rank := make(map[string]int, len(queries))
+	for _, q := range queries {
+		r := 0
+		if rec := s.readSched(ctx, q); !q.Movie && rec.First != 0 && rec.Last == 0 {
+			r = 1
+		}
+		if !q.Request {
+			r += 2
+		}
+		rank[q.Text()] = r
+	}
+	sort.SliceStable(queries, func(i, j int) bool { return rank[queries[i].Text()] < rank[queries[j].Text()] })
 }
 
 // Outcome is how far the search for one title is.
@@ -537,6 +552,15 @@ func (s *Service) scanLibrary() {
 	}()
 }
 
+// flooded backs off and reports true when Telegram answered a call with a flood wait.
+func (s *Service) flooded(err error) bool {
+	if _, ok := tgerr.AsFloodWait(err); !ok {
+		return false
+	}
+	s.searchFailed(err)
+	return true
+}
+
 // searchFailed backs off for as long as Telegram asked when it answered with a flood wait.
 func (s *Service) searchFailed(err error) {
 	s.warn("telegram search", err)
@@ -562,9 +586,14 @@ func (s *Service) handle(ctx context.Context, q Query, hits []tguser.SearchHit, 
 			skip[tag] = true
 			continue
 		}
+		// A direct channel marks an episode without the language suffix.
+		if st, _ := s.seenState(ctx, naming.BaseTag(tag)); !q.Movie && st == catalog.SeenDone {
+			skip[tag] = true
+			continue
+		}
 		ready, err := s.TG.InReady(ctx, naming.BaseTag(tag))
 		if err != nil {
-			s.warn("telegram search", err)
+			s.searchFailed(err)
 			return false
 		}
 		if ready {
@@ -584,6 +613,9 @@ func (s *Service) handle(ctx context.Context, q Query, hits []tguser.SearchHit, 
 		}
 		err = s.TG.Copy(ctx, tguser.SourceRef{ChannelID: hit.ChannelID, AccessHash: hit.AccessHash}, s.withSubtitle(ctx, hit))
 		if err != nil {
+			if s.flooded(err) {
+				return false
+			}
 			s.warn("copy "+tag, err)
 			s.markSeen(ctx, tag, catalog.SeenTried)
 			rejected[hitKey(hit)] = true

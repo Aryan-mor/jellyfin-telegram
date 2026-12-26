@@ -97,7 +97,8 @@ Seerr, Node.js or Jellyfin process runs.
 
 - [ ] Try Fladder and Streamyfin against a real library. So far only the tests have called the API.
 - [x] Approval, off by default. When on, requests of people who are not administrators wait for one.
-- [ ] Fill a long series faster. One search pass copies at most three files.
+- [x] Fill a long series faster. One search pass copies at most three files, and a series that got
+      one is searched again on the next pass.
 - [ ] Import the open requests and watchlists of an external Seerr, then remove `internal/seerr`, its
       download and the `/seerr/` proxy.
 
