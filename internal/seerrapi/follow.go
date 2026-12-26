@@ -1,6 +1,7 @@
 package seerrapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -87,6 +88,17 @@ func (l listedSeason) aired(today string) []listedEpisode {
 		}
 	}
 	return slices.DeleteFunc(slices.Clone(l.Episodes[:last+1]), func(e listedEpisode) bool { return e.Date > today })
+}
+
+// starts is the day of the first episode, or "" when it is not known.
+func (l listedSeason) starts() string {
+	first := ""
+	for _, e := range l.Episodes {
+		if e.Date != "" && (first == "" || e.Date < first) {
+			first = e.Date
+		}
+	}
+	return cmp.Or(first, l.Date)
 }
 
 // known reports that the episodes of the season were read. A season without any is known too.
@@ -288,7 +300,9 @@ func (s *Service) check(ctx context.Context, r Request, f *follow) error {
 			}
 		}
 		l.seasons = append(l.seasons, listed)
-		if asked || (later && len(listed.aired(s.today())) > 0) {
+		// A season that was out before is one the person could have picked, and did not.
+		later = later && len(listed.aired(s.today())) > 0 && listed.starts() >= r.futureSince.Format(time.DateOnly)
+		if asked || later {
 			l.wanted = append(l.wanted, Season{Number: size.Number, Episodes: size.Episodes})
 		}
 	}

@@ -9,7 +9,8 @@ import (
 	"time"
 )
 
-// request_follows is what a series is followed by. seasons_json holds the seasons as TMDB lists
+// request_follows is what a series is followed by. future is when somebody turned on the seasons that
+// come out later, or 0. seasons_json holds the seasons as TMDB lists
 // them, and held_json what an administrator still has to decide. request_episodes lists the episodes
 // that ever were in the library, so one that somebody removed is not taken for a new one.
 const followSchema = `
@@ -117,11 +118,16 @@ func forgetEpisodes(ctx context.Context, db execer, id int64, seasons []int) err
 	return nil
 }
 
-// setFuture turns the seasons that come out later on or off. A change makes the next check due.
-func setFuture(ctx context.Context, db execer, id int64, on bool) error {
+// setFuture turns the seasons that come out later than now on or off. A change makes the next check
+// due. Seasons that are on already count from the first time.
+func setFuture(ctx context.Context, db execer, id int64, on bool, now time.Time) error {
+	var since int64
+	if on {
+		since = now.Unix()
+	}
 	_, err := db.ExecContext(ctx, `INSERT INTO request_follows(request_id, future) VALUES(?,?)
-		ON CONFLICT(request_id) DO UPDATE SET future=excluded.future,
-			checked_at=CASE WHEN future<>excluded.future THEN 0 ELSE checked_at END`, id, on)
+		ON CONFLICT(request_id) DO UPDATE SET future=excluded.future, checked_at=0
+			WHERE (future<>0)<>(excluded.future<>0)`, id, since)
 	return err
 }
 
@@ -134,7 +140,7 @@ func (s *store) follow(ctx context.Context, id int64, on bool) error {
 	if r.Type != TV {
 		return errBadMedia
 	}
-	return setFuture(ctx, s.db, id, on)
+	return setFuture(ctx, s.db, id, on, s.now())
 }
 
 // checked records when TMDB was asked about a request.
@@ -280,7 +286,7 @@ func hold(ctx context.Context, db txer, id int64, old Request, asked []int) erro
 }
 
 // settleHeld carries out the decision about what waits. It returns the seasons that were asked for.
-func settleHeld(ctx context.Context, db txer, id int64, approve bool) ([]int, error) {
+func settleHeld(ctx context.Context, db txer, id int64, approve bool, now time.Time) ([]int, error) {
 	h, err := readHeld(ctx, db, id)
 	if err != nil {
 		return nil, err
@@ -301,7 +307,7 @@ func settleHeld(ctx context.Context, db txer, id int64, approve bool) ([]int, er
 	if _, err := db.ExecContext(ctx, `UPDATE requests SET seasons_json=? WHERE id=?`, raw, id); err != nil {
 		return nil, err
 	}
-	if err := setFuture(ctx, db, id, h.Before.Future); err != nil {
+	if err := setFuture(ctx, db, id, h.Before.Future, now); err != nil {
 		return nil, err
 	}
 	return nil, setApproval(ctx, db, id, "")

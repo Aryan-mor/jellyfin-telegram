@@ -100,9 +100,11 @@ type Request struct {
 	RequestedBy string
 	Created     time.Time
 	Updated     time.Time
-	// Future adds the seasons that come out later.
+	// Future adds the seasons that come out later than it was turned on.
 	Future bool
 	Progress
+
+	futureSince time.Time
 }
 
 func (r Request) key() mediaKey { return mediaKey{r.Type, r.TMDB} }
@@ -132,8 +134,8 @@ const columns = `id, media_type, tmdb_id, title, year, poster_path, seasons_json
 func scanRequest(row interface{ Scan(...any) error }) (Request, error) {
 	var r Request
 	var seasons string
-	var created, updated int64
-	err := row.Scan(&r.ID, &r.Type, &r.TMDB, &r.Title, &r.Year, &r.PosterPath, &seasons, &r.Status, &r.Message, &r.RequestedBy, &created, &updated, &r.Approval, &r.Future)
+	var created, updated, future int64
+	err := row.Scan(&r.ID, &r.Type, &r.TMDB, &r.Title, &r.Year, &r.PosterPath, &seasons, &r.Status, &r.Message, &r.RequestedBy, &created, &updated, &r.Approval, &future)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Request{}, ErrNotFound
 	}
@@ -141,6 +143,7 @@ func scanRequest(row interface{ Scan(...any) error }) (Request, error) {
 		return Request{}, err
 	}
 	r.Created, r.Updated = time.Unix(created, 0).UTC(), time.Unix(updated, 0).UTC()
+	r.Future, r.futureSince = future != 0, time.Unix(future, 0).UTC()
 	if r.Approval != "" && r.Status != Available {
 		r.Status = r.Approval
 	}
@@ -251,7 +254,7 @@ func (s *store) save(ctx context.Context, want Request, how asking, inLibrary fu
 		return Request{}, false, err
 	}
 	if want.Type == TV {
-		if err := setFuture(ctx, tx, saved.ID, want.Future); err != nil {
+		if err := setFuture(ctx, tx, saved.ID, want.Future, now); err != nil {
 			return Request{}, false, err
 		}
 	}
@@ -315,7 +318,7 @@ func (s *store) decide(ctx context.Context, id int64, approve bool) (r Request, 
 			WHERE id=? AND status<>'available'`, Pending, s.now().Unix(), id); err != nil {
 			return fail(err)
 		}
-		if asked, err = settleHeld(ctx, tx, id, approve); err != nil {
+		if asked, err = settleHeld(ctx, tx, id, approve, s.now()); err != nil {
 			return fail(err)
 		}
 	}

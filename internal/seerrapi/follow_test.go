@@ -205,11 +205,8 @@ func TestSeasonsThatComeOutLater(t *testing.T) {
 		f.lists([]string{"2025-01-01"}, []string{"2026-01-01"}, []string{"2026-03-12", "2026-03-19"})
 		f.tomorrow()
 		f.refresh()
-		f.want("season 3 is announced", Available, "", "")
-		f.tomorrow()
-		f.refresh()
+		r := f.want("season 3 is announced", Available, "", "")
 		if !future {
-			r := f.want("season 3 is not asked for", Available, "", "")
 			if !slices.Equal(r.NewSeasons, []int{1, 3}) {
 				t.Errorf("new seasons %v", r.NewSeasons)
 			}
@@ -217,8 +214,39 @@ func TestSeasonsThatComeOutLater(t *testing.T) {
 			app.do(http.StatusBadRequest, http.MethodPost, fmt.Sprintf("/panel/requests/%d/future", r.ID), `{}`, nil)
 			f.refresh()
 		}
+		f.tomorrow()
+		f.refresh()
 		f.want("season 3 started", Pending, "3x1", "")
 	}
+}
+
+func TestSeasonsThatWereOutAreNotFutureOnes(t *testing.T) {
+	f := newFollowRig(t)
+	app := f.anonymous()
+	f.lists([]string{"2024-01-01"}, []string{"2025-01-01"}, []string{"2026-01-01"})
+	id := func() int64 { return f.only().ID }
+	app.do(http.StatusCreated, http.MethodPost, "/panel/requests", `{"mediaType":"tv","tmdbId":700,"seasons":[1],"future":true}`, nil)
+	f.next()
+	f.arrives(1, 1)
+	f.tomorrow()
+	f.refresh()
+	if r := f.want("only season 1 was picked", Available, "", ""); len(r.Seasons) != 1 || !slices.Equal(r.NewSeasons, []int{2, 3}) {
+		t.Errorf("seasons %v, new seasons %v", r.Seasons, r.NewSeasons)
+	}
+	// Turning it off and on again counts from then. Asking for it twice does not.
+	app.do(http.StatusOK, http.MethodPost, fmt.Sprintf("/panel/requests/%d/future", id()), `{"future":false}`, nil)
+	f.lists([]string{"2024-01-01"}, []string{"2025-01-01"}, []string{"2026-01-01"}, []string{f.now.Format(time.DateOnly)})
+	f.tomorrow()
+	f.refresh()
+	app.do(http.StatusOK, http.MethodPost, fmt.Sprintf("/panel/requests/%d/future", id()), `{"future":true}`, nil)
+	f.refresh()
+	f.want("season 4 came out while it was off", Available, "", "")
+	f.lists([]string{"2024-01-01"}, []string{"2025-01-01"}, []string{"2026-01-01"}, []string{"2026-01-02"},
+		[]string{f.now.AddDate(0, 0, 1).Format(time.DateOnly)})
+	f.tomorrow()
+	app.do(http.StatusOK, http.MethodPost, fmt.Sprintf("/panel/requests/%d/future", id()), `{"future":true}`, nil)
+	f.refresh()
+	f.want("season 5", Pending, "5x1", "")
 }
 
 func TestASeasonThatDidNotAirWaits(t *testing.T) {
