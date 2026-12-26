@@ -162,6 +162,7 @@ message and what to do. Everything else in this file is optional detail.
 - Built-in media server with the Jellyfin API: use the Jellyfin apps you know, with nothing else to install
 - Direct play only: files are sent as they are, never transcoded
 - Users, resume, next up, favourites, playlists and watched state, kept in one SQLite file
+- Collections: administrators make them in an app, and films of one TMDB collection are grouped by themselves
 - Quick Connect: sign a TV in with a six-digit code instead of a password
 - Apps on the home network find the server by themselves
 - Skip intro and credits, from the named chapters of MKV files

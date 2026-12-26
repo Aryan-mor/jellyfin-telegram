@@ -76,7 +76,7 @@ func (s *Server) handleViews(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	own, err := s.playlists(r.Context(), snap, viewer(r))
+	own, err := s.ownViews(r, snap)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -84,10 +84,10 @@ func (s *Server) handleViews(w http.ResponseWriter, r *http.Request) {
 	s.writePage(w, r, shownViews(snap, own))
 }
 
-// shownViews leaves the home library and the playlists out until something is in them.
-func shownViews(snap *snapshot, playlists *node) []*node {
-	return slices.DeleteFunc(append(slices.Clone(snap.views), playlists), func(v *node) bool {
-		return (v.Key == "view:home" || v == playlists) && len(v.Children) == 0
+// shownViews leaves the home library and the own views out until something is in them.
+func shownViews(snap *snapshot, own []*node) []*node {
+	return slices.DeleteFunc(slices.Concat(snap.views, own), func(v *node) bool {
+		return (v.Key == "view:home" || slices.Contains(own, v)) && len(v.Children) == 0
 	})
 }
 
@@ -101,7 +101,7 @@ func (s *Server) handleItems(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	own, err := s.playlists(r.Context(), snap, viewer(r))
+	own, err := s.ownViews(r, snap)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -112,14 +112,14 @@ func (s *Server) handleItems(w http.ResponseWriter, r *http.Request) {
 	s.writePage(w, r, s.withFacets(q, snap, nodes))
 }
 
-// candidates are the items a query looks at, before its filters. playlists is the
-// view of the viewer's own ones, and nil when the query cannot reach them.
-func candidates(q query, snap *snapshot, playlists *node) []*node {
+// candidates are the items a query looks at, before its filters. own comes from ownViews, and is nil
+// when the query cannot reach those.
+func candidates(q query, snap *snapshot, own []*node) []*node {
 	find := func(id string) *node {
 		if n := snap.byID[id]; n != nil {
 			return n
 		}
-		return ownItem(playlists, id)
+		return ownItem(own, id)
 	}
 	if ids := q.list("ids"); len(ids) > 0 {
 		var out []*node
@@ -135,18 +135,19 @@ func candidates(q query, snap *snapshot, playlists *node) []*node {
 	parent := normalID(firstOf(q.get("parentid"), q.get("seasonid"), q.get("seriesid")))
 	if parent == "" {
 		if recursive {
-			if include := q.set("includeitemtypes"); len(include) == 0 || include["playlist"] {
-				return append(snap.all(), playlists.Children...)
+			nodes := snap.all()
+			for _, view := range own {
+				nodes = append(nodes, view.Children...)
 			}
-			return snap.all()
+			return nodes
 		}
-		return shownViews(snap, playlists)
+		return shownViews(snap, own)
 	}
 	n := find(parent)
 	if n == nil {
 		return nil
 	}
-	if recursive && n != playlists {
+	if recursive && !slices.Contains(own, n) {
 		return n.below()
 	}
 	return slices.Clone(n.Children)

@@ -14,29 +14,34 @@ import (
 // playlistsKey is what the id of the Playlists view is made from.
 const playlistsKey = "view:playlists"
 
-// errNoPlaylist means the user has no such playlist.
-var errNoPlaylist = errors.New("no such playlist")
+// errNoList means there is no such playlist of the user, or no such collection.
+var errNoList = errors.New("no such list")
 
-// playlist is an ordered list of item ids that belongs to one user. An item is in it at most once,
-// as in Jellyfin, so the id of an entry is the id of its item.
-type playlist struct {
+// itemList is a playlist or a collection. An item is in it at most once, as in Jellyfin, so the id
+// of an entry in a playlist is the id of its item.
+type itemList struct {
 	ID, Name string
 	Created  time.Time
 	Items    []string
 }
 
 // Playlists lists what a user made, by name.
-func (s *Store) Playlists(ctx context.Context, userID string) ([]playlist, error) {
+func (s *Store) Playlists(ctx context.Context, userID string) ([]itemList, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT p.id, p.name, p.created_at, i.item_id
 		FROM playlists p LEFT JOIN playlist_items i ON i.playlist_id=p.id
 		WHERE p.user_id=? ORDER BY p.name COLLATE NOCASE, p.id, i.position`, userID)
 	if err != nil {
 		return nil, err
 	}
+	return scanLists(rows)
+}
+
+// scanLists reads rows of id, name, time and item, with the rows of one list together.
+func scanLists(rows *sql.Rows) ([]itemList, error) {
 	defer rows.Close()
-	var out []playlist
+	var out []itemList
 	for rows.Next() {
-		var p playlist
+		var p itemList
 		var created int64
 		var item sql.NullString
 		if err := rows.Scan(&p.ID, &p.Name, &created, &item); err != nil {
@@ -72,7 +77,7 @@ func (s *Store) CreatePlaylist(ctx context.Context, userID, name string, items [
 }
 
 // EditPlaylist replaces the items of a user's playlist with what change makes of them. It returns
-// errNoPlaylist when the user has no such playlist.
+// errNoList when the user has no such playlist.
 func (s *Store) EditPlaylist(ctx context.Context, userID, id string, change func(items []string) []string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -82,7 +87,7 @@ func (s *Store) EditPlaylist(ctx context.Context, userID, id string, change func
 	var found int
 	err = tx.QueryRowContext(ctx, `SELECT 1 FROM playlists WHERE id=? AND user_id=?`, id, userID).Scan(&found)
 	if errors.Is(err, sql.ErrNoRows) {
-		return errNoPlaylist
+		return errNoList
 	}
 	if err != nil {
 		return err
@@ -97,16 +102,19 @@ func (s *Store) EditPlaylist(ctx context.Context, userID, id string, change func
 	return tx.Commit()
 }
 
-// DeletePlaylist removes a user's playlist, or returns errNoPlaylist.
+// DeletePlaylist removes a user's playlist, or returns errNoList.
 func (s *Store) DeletePlaylist(ctx context.Context, userID, id string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM playlists WHERE id=? AND user_id=?`, id, userID)
+	return deletedOne(s.db.ExecContext(ctx, `DELETE FROM playlists WHERE id=? AND user_id=?`, id, userID))
+}
+
+func deletedOne(res sql.Result, err error) error {
 	if err != nil {
 		return err
 	}
 	if n, err := res.RowsAffected(); err != nil {
 		return err
 	} else if n == 0 {
-		return errNoPlaylist
+		return errNoList
 	}
 	return nil
 }
@@ -151,24 +159,35 @@ func (s *Server) playlists(ctx context.Context, snap *snapshot, userID string) (
 	}
 	view := &node{ID: s.lib.id(playlistsKey), Kind: kindFolder, Key: playlistsKey, Name: "Playlists"}
 	for _, p := range lists {
-		n := &node{ID: p.ID, Kind: kindPlaylist, Key: "playlist:" + p.ID, Name: p.Name, Added: p.Created, Parent: view}
-		for _, id := range p.Items {
-			if item := snap.byID[id]; item != nil {
-				n.Children = append(n.Children, item)
-			}
-		}
+		n := &node{ID: p.ID, Kind: kindPlaylist, Key: "playlist:" + p.ID, Name: p.Name, Added: p.Created, Parent: view, Deletable: true}
+		n.Children = snap.present(p.Items)
 		view.Children = append(view.Children, n)
 	}
 	return view, nil
 }
 
-// ownItem finds the Playlists view itself or one playlist in it. It returns nil for any other id.
-func ownItem(view *node, id string) *node {
-	if view == nil || view.ID == id {
-		return view
+// ownViews are the views drawn for each request: the collections and the viewer's playlists.
+func (s *Server) ownViews(r *http.Request, snap *snapshot) ([]*node, error) {
+	collections, err := s.collections(r.Context(), snap, sessionOf(r).User.Admin)
+	if err != nil {
+		return nil, err
 	}
-	if i := slices.IndexFunc(view.Children, func(p *node) bool { return p.ID == id }); i >= 0 {
-		return view.Children[i]
+	playlists, err := s.playlists(r.Context(), snap, viewer(r))
+	if err != nil {
+		return nil, err
+	}
+	return []*node{collections, playlists}, nil
+}
+
+// ownItem finds one of the views or something in them. It returns nil for any other id.
+func ownItem(views []*node, id string) *node {
+	for _, view := range views {
+		if view.ID == id {
+			return view
+		}
+		if i := slices.IndexFunc(view.Children, func(n *node) bool { return n.ID == id }); i >= 0 {
+			return view.Children[i]
+		}
 	}
 	return nil
 }
@@ -271,7 +290,7 @@ func (s *Server) handlePlaylistItems(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	list := ownItem(view, normalID(r.PathValue("playlistid")))
+	list := ownItem([]*node{view}, normalID(r.PathValue("playlistid")))
 	if list == nil || list == view {
 		http.NotFound(w, r)
 		return
@@ -323,17 +342,29 @@ func (s *Server) handleMoveInPlaylist(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) editPlaylist(w http.ResponseWriter, r *http.Request, change func([]string) []string) {
-	s.playlistChanged(w, r, s.store.EditPlaylist(r.Context(), viewer(r), normalID(r.PathValue("playlistid")), change))
+	s.listChanged(w, r, s.store.EditPlaylist(r.Context(), viewer(r), normalID(r.PathValue("playlistid")), change))
 }
 
-// handleDeleteItem removes a playlist. Nothing else can be deleted over this API.
+// handleDeleteItem removes a playlist, or a collection made by hand. Nothing else can be deleted
+// over this API.
 func (s *Server) handleDeleteItem(w http.ResponseWriter, r *http.Request) {
-	s.playlistChanged(w, r, s.store.DeletePlaylist(r.Context(), viewer(r), normalID(r.PathValue("itemid"))))
+	n, ok := s.node(w, r)
+	if !ok {
+		return
+	}
+	switch n.Kind {
+	case kindPlaylist:
+		s.listChanged(w, r, s.store.DeletePlaylist(r.Context(), viewer(r), n.ID))
+	case kindBoxSet:
+		s.adminOnly(s.handleDeleteCollection)(w, r)
+	default:
+		http.NotFound(w, r)
+	}
 }
 
-func (s *Server) playlistChanged(w http.ResponseWriter, r *http.Request, err error) {
+func (s *Server) listChanged(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, errNoPlaylist):
+	case errors.Is(err, errNoList):
 		http.NotFound(w, r)
 	case err != nil:
 		s.fail(w, err)

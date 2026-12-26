@@ -88,6 +88,9 @@ episodes from the library paths the indexer chose. Two files of one film become 
 - **Paths** are matched in lower case, because apps differ in how they write them.
 - **Quick Connect** codes live in memory for ten minutes and work once. The app that asks gets a long secret
   beside the short code, and only the secret can be traded for a token.
+- **Collections** are drawn for each request, as playlists are, and stay out of the shared snapshot. Those made
+  by hand are rows in `kino.db`. Those of TMDB are not stored: the films of the library are grouped by the
+  collection in their details, and one shows up with two different films.
 - **Media segments** come from the chapters in the header of an MKV file. They are read when a player first
   asks, and kept beside the measurements of that file. A title has to match as a whole.
 - **Backup.** `VACUUM INTO` copies the databases while they are in use. The copies are packed into a plain

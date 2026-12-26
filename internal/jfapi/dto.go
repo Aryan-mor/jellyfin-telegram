@@ -237,6 +237,8 @@ func collectionType(n *node) string {
 		return "homevideos"
 	case playlistsKey:
 		return "playlists"
+	case collectionsKey:
+		return "boxsets"
 	}
 	return ""
 }
@@ -250,7 +252,7 @@ func (s *Server) item(n *node, plays map[string]PlayState) itemDTO {
 	}
 	d := itemDTO{
 		Name: f.name, OriginalTitle: f.original, ServerID: s.id, ID: n.ID, Etag: n.ID,
-		DateCreated: jsonTime(n.Added), CanDelete: n.Kind == kindPlaylist, CanDownload: !n.folder(), SortName: s.sortName(n),
+		DateCreated: jsonTime(n.Added), CanDelete: n.Deletable, CanDownload: !n.folder(), SortName: s.sortName(n),
 		PremiereDate: jsonDate(f.date), Overview: f.overview, Taglines: []string{}, Genres: []string{},
 		GenreItems: []nameID{}, CommunityRating: math.Round(f.rating*10) / 10, RunTimeTicks: s.runtimeTicks(n),
 		PlayAccess: "Full", ProductionYear: year, ProviderIDs: providerIDs(f), IsFolder: n.folder(), Type: n.Kind,

@@ -57,6 +57,16 @@ CREATE TABLE IF NOT EXISTS playlist_items (
 	position    INTEGER NOT NULL,
 	PRIMARY KEY (playlist_id, item_id)
 );
+CREATE TABLE IF NOT EXISTS collections (
+	id         TEXT PRIMARY KEY,
+	name       TEXT NOT NULL,
+	created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS collection_items (
+	collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+	item_id       TEXT NOT NULL,
+	PRIMARY KEY (collection_id, item_id)
+);
 CREATE TABLE IF NOT EXISTS metadata (
 	key        TEXT PRIMARY KEY,
 	data       TEXT NOT NULL,
