@@ -172,7 +172,7 @@ func TestPeopleAndStudios(t *testing.T) {
 	wantPeople := func(where string, people []personDTO) {
 		t.Helper()
 		if len(people) != 2 || people[0].Name != "Keanu Reeves" || people[0].Role != "Neo" || people[0].Type != "Actor" ||
-			people[1].Type != "Director" || people[0].ID == "" || people[0].ID == people[1].ID {
+			people[1].Type != "Director" || people[0].ImageTag != "keanu" || people[1].ImageTag != "" || people[0].ID == "" || people[0].ID == people[1].ID {
 			t.Errorf("people of the %s = %+v", where, people)
 		}
 	}

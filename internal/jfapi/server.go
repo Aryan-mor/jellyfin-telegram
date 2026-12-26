@@ -60,6 +60,7 @@ type Server struct {
 	subs    *extsubs.Store
 	lib     *library
 	details *details
+	index   facetCache
 	logins  *limiter
 	quick   *quickConnect
 	warmed  *warmed
@@ -138,6 +139,13 @@ func (s *Server) routes() http.Handler {
 	user(s.handleSeasons, "GET /shows/{itemid}/seasons")
 	user(s.handleEpisodes, "GET /shows/{itemid}/episodes")
 	user(s.handleNextUp, "GET /shows/nextup")
+	// A name can hold a slash, as "NB/GG Pictures" does.
+	user(s.handleFacets(facetGenre), "GET /genres")
+	user(s.handleFacet(facetGenre), "GET /genres/{name...}")
+	user(s.handleFacets(facetPerson), "GET /persons")
+	user(s.handleFacet(facetPerson), "GET /persons/{name...}")
+	user(s.handleFacets(facetStudio), "GET /studios")
+	user(s.handleFacet(facetStudio), "GET /studios/{name...}")
 
 	user(s.handlePlaybackInfo, "GET /items/{itemid}/playbackinfo", "POST /items/{itemid}/playbackinfo")
 	user(s.handleSegments, "GET /mediasegments/{itemid}")
@@ -162,7 +170,7 @@ func (s *Server) routes() http.Handler {
 	user(s.handleRecommendations, "GET /movies/recommendations")
 	user(answer(resultOf[itemDTO](nil)), "GET /items/{itemid}/intros", "GET /users/{userid}/items/{itemid}/intros",
 		"GET /items/suggestions", "GET /users/{userid}/suggestions", "GET /videos/{itemid}/additionalparts",
-		"GET /shows/upcoming", "GET /genres", "GET /persons", "GET /studios",
+		"GET /shows/upcoming",
 		"GET /channels", "GET /livetv/channels", "GET /livetv/programs", "GET /livetv/programs/recommended")
 	user(answer([]struct{}{}), "GET /items/{itemid}/specialfeatures", "GET /users/{userid}/items/{itemid}/specialfeatures",
 		"GET /items/{itemid}/localtrailers", "GET /users/{userid}/items/{itemid}/localtrailers",

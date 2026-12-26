@@ -94,6 +94,14 @@ func (s *Server) backdropImage(n *node) picture {
 }
 
 func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
+	if f := s.facetAt(r); f != nil {
+		if r.PathValue("imagetype") != "primary" {
+			http.NotFound(w, r)
+			return
+		}
+		s.serveImage(w, r, f.portrait)
+		return
+	}
 	n, ok := s.node(w, r)
 	if !ok {
 		return
@@ -111,6 +119,10 @@ func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	s.serveImage(w, r, p)
+}
+
+func (s *Server) serveImage(w http.ResponseWriter, r *http.Request, p picture) {
 	file, err := s.imageFile(r.Context(), p, wantedWidth(queryOf(r)))
 	if errors.Is(err, errNoImage) {
 		http.NotFound(w, r)
